@@ -2393,7 +2393,14 @@ void Scene::CreateRigidBody3D(entt::entity entity)
         JPH::EMotionType motionType = JPH::EMotionType::Static;
         JPH::ObjectLayer layer = 0; // Layers::NON_MOVING
 
-        if (rb3d.Type == RigidBody3DComponent::BodyType::Dynamic)
+        // Translation X, Y, Z then rotation X, Y, Z: the order of Jolt's own flags.
+        auto allowed = JPH::EAllowedDOFs::None;
+        for (int i = 0; i < 6; ++i)
+            if (rb3d.AllowedDOFs[i])
+                allowed = allowed | static_cast<JPH::EAllowedDOFs>(1 << i);
+
+        // Jolt cannot simulate a dynamic body with every axis locked; one that cannot move is static.
+        if (rb3d.Type == RigidBody3DComponent::BodyType::Dynamic && allowed != JPH::EAllowedDOFs::None)
         {
             motionType = JPH::EMotionType::Dynamic;
             layer = 1; // Layers::MOVING
@@ -2415,8 +2422,9 @@ void Scene::CreateRigidBody3D(entt::entity entity)
         bodySettings.mAngularDamping = rb3d.AngularDamping;
         bodySettings.mIsSensor = rb3d.IsSensor;
 
-        if (dynamic)
+        if (motionType == JPH::EMotionType::Dynamic)
         {
+            bodySettings.mAllowedDOFs = allowed;
             bodySettings.mMassPropertiesOverride.mMass = rb3d.Mass;
             if (rb3d.OverrideInertia)
             {

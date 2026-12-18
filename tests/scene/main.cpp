@@ -1530,6 +1530,35 @@ static void TestMassProperties()
         CHECK(std::fabs(spinGiven - torque / 4.0f * dt) < 1e-3f * spinGiven, "with one, by the given moment");
         scene->OnRuntimeStop();
     }
+
+    // Locked axes: a character capsule must not tip over, whatever pushes it.
+    {
+        auto scene = CreateRef<Scene>();
+        const auto cube = [&](const char* name, float x, std::array<bool, 6> dofs)
+        {
+            Entity e = scene->CreateEntity(name);
+            e.GetComponent<TransformComponent>().Translation = {x, 5.0f, 0.0f};
+            auto& rb = MakeDynamic(e);
+            std::copy(dofs.begin(), dofs.end(), rb.AllowedDOFs);
+            e.AddComponent<BoxCollider3DComponent>();
+            return e;
+        };
+        Entity upright = cube("Upright", -3.0f, {true, true, true, false, false, false});
+        Entity pinned = cube("Pinned", 3.0f, {false, false, false, false, false, false});
+        scene->OnRuntimeStart();
+        JPH::BodyInterface& bodies = *scene->GetPhysicsSystem3D().GetBodyInterface();
+        bodies.AddTorque(BodyOf(upright), JPH::Vec3(5.0f, 3.0f, 4.0f));
+        for (int i = 0; i < 60; ++i)
+            scene->StepSimulation();
+        const glm::vec3 position = upright.GetComponent<TransformComponent>().Translation;
+        CHECK(UpOf(upright).y > 0.9999f && bodies.GetAngularVelocity(BodyOf(upright)).Length() < 1e-5f,
+              "a body with its rotation locked does not turn under a torque");
+        CHECK(position.y < 4.0f, "and still falls: its translation is free");
+        CHECK(pinned.GetComponent<TransformComponent>().Translation.y == 5.0f &&
+                  bodies.GetMotionType(BodyOf(pinned)) == JPH::EMotionType::Static,
+              "a dynamic body with every axis locked stays where it is, as a static one");
+        scene->OnRuntimeStop();
+    }
 }
 
 /// The sequencer's timeline logic: sampling, keys, playback and events.

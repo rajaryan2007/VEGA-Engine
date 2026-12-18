@@ -224,20 +224,28 @@ def write_player():
     rig = entity("Weapon Rig", parent=camera, components=[script("Weapon")])
 
     # Hip positions: Tools/blender/build.py posed the arms on the weapons held there.
+    # The arms, the slide, the magazine and the bolt are their own entities: the
+    # reload and the bolt's cycle move them (Weapon.lua).
     pistol = entity("Pistol", (0.1, -0.13, -0.3), parent=rig, components=[model("Models/Pistol/Pistol.gltf")])
-    entity("Pistol Arms", parent=pistol, components=[model("Models/PistolArms/PistolArms.gltf")])
+    entity("Pistol Arm Right", parent=pistol, components=[model("Models/PistolArmRight/PistolArmRight.gltf")])
+    entity("Pistol Arm Left", parent=pistol, components=[model("Models/PistolArmLeft/PistolArmLeft.gltf")])
     entity("Pistol Slide", parent=pistol, components=[model("Models/PistolSlide/PistolSlide.gltf")])
+    entity("Pistol Magazine", parent=pistol, components=[model("Models/PistolMagazine/PistolMagazine.gltf")])
     muzzle = entity("Pistol Muzzle", (0, 0.066, -0.175), parent=pistol)
     entity("Pistol Flash", (0, 0, -0.01), scale=(0.7, 0.7, 0.7), parent=muzzle, enabled=False,
-           components=[model("Models/MuzzleFlash/MuzzleFlash.gltf"), point_light((1.0, 0.62, 0.3), 9.0, 7.0)])
+           components=[model("Models/MuzzleFlash/MuzzleFlash.gltf"), point_light((1.0, 0.62, 0.3), 5.0, 6.0)])
     entity("Pistol Port", (0.012, 0.07, -0.05), parent=pistol)
 
     rifle = entity("Rifle", (0.14, -0.17, -0.42), parent=rig, enabled=False,
                    components=[model("Models/Rifle/Rifle.gltf")])
-    entity("Rifle Arms", parent=rifle, components=[model("Models/RifleArms/RifleArms.gltf")])
+    entity("Rifle Arm Right", parent=rifle, components=[model("Models/RifleArmRight/RifleArmRight.gltf")])
+    entity("Rifle Arm Left", parent=rifle, components=[model("Models/RifleArmLeft/RifleArmLeft.gltf")])
+    bolt_path = os.path.join(ASSETS, "Models", "RifleBolt", "RifleBolt.gltf")
+    pivot = json.load(open(bolt_path))["nodes"][0]["extras"]["pivot"]
+    entity("Rifle Bolt", tuple(pivot), parent=rifle, components=[model("Models/RifleBolt/RifleBolt.gltf")])
     muzzle = entity("Rifle Muzzle", (0, 0.012, -0.615), parent=rifle)
     entity("Rifle Flash", (0, 0, -0.02), scale=(1.3, 1.3, 1.6), parent=muzzle, enabled=False,
-           components=[model("Models/MuzzleFlash/MuzzleFlash.gltf"), point_light((1.0, 0.62, 0.3), 14.0, 10.0)])
+           components=[model("Models/MuzzleFlash/MuzzleFlash.gltf"), point_light((1.0, 0.62, 0.3), 8.0, 8.0)])
     entity("Rifle Port", (0.02, 0.05, -0.02), parent=rifle)
 
 
@@ -268,7 +276,14 @@ def write_templates():
         model("Models/Casing/Casing.gltf"), body("dynamic", mass=0.012, damping=0.1),
         box_collider((0.006, 0.006, 0.012), friction=0.6, restitution=0.35), script("Casing")])
     entity("Template Explosion", (0, -20, 0), enabled=False, components=[
-        model("Models/Fireball/Fireball.gltf"), point_light((1.0, 0.5, 0.2), 40.0, 16.0), script("Explosion")])
+        model("Models/Fireball/Fireball.gltf"), point_light((1.0, 0.5, 0.2), 25.0, 14.0), script("Explosion")])
+    # The magazine model sits where it does in the grip, away from its own origin: the box goes round it.
+    lo, hi = bounds(os.path.join(ASSETS, "Models", "PistolMagazine", "PistolMagazine.gltf"))
+    entity("Template Magazine", (0, -20, 0), enabled=False, components=[
+        model("Models/PistolMagazine/PistolMagazine.gltf"), body("dynamic", mass=0.15, damping=0.1),
+        box_collider(tuple((b - a) / 2 for a, b in zip(lo, hi)), tuple((a + b) / 2 for a, b in zip(lo, hi)),
+                     friction=0.7, restitution=0.2),
+        script("Magazine")])
     entity("Template Debris", (0, -20, 0), enabled=False, components=[
         model("Models/Debris/Debris.gltf"), body("dynamic", mass=0.6, damping=0.05),
         box_collider((0.08, 0.025, 0.05), friction=0.7, restitution=0.25), script("Debris")])
@@ -438,7 +453,7 @@ Environment:
     Bias: 0.025
   Bloom:
     Enabled: true
-    Intensity: 0.06
+    Intensity: 0.02
     FilterRadius: 1
 Physics:
   TickRate: 120

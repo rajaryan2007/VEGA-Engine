@@ -29,8 +29,8 @@ python3 projects/Lockdown/Tools/generate_lockdown_scene.py                      
 |---|---|
 | `Models/Yard` | The ground, walls, warehouses, containers and the city around, from `Tools/layout.py`, textured with Poly Haven surfaces; the containers are one texture repainted |
 | `Models/<poly haven id>` | Barrels, crates, barriers, bins, lamps, cars and the rest, as Poly Haven ships them |
-| `Models/Pistol`, `PistolSlide`, `Rifle` | Poly Haven's `service_pistol` and `bolt_action_rifle_7_62`, taken apart: the slide moves on each shot |
-| `Models/PistolArms`, `RifleArms` | The player's arms, posed on each weapon by the Blender build and baked: a rigged pair made from MakeHuman by para on [OpenGameArt](https://opengameart.org/content/fps-arms-rigged-only), CC0, in jacket sleeves the build adds |
+| `Models/Pistol`, `PistolSlide`, `PistolMagazine`, `Rifle`, `RifleBolt` | Poly Haven's `service_pistol` and `bolt_action_rifle_7_62`, taken apart so they can move: the slide cycles on each shot, the magazine drops out on a reload, and the bolt is worked after every rifle shot |
+| `Models/PistolArmRight`, `PistolArmLeft`, `RifleArmRight`, `RifleArmLeft` | The player's arms, posed on each weapon by the Blender build and baked, one model per arm so the support hand can leave the weapon to reload: a rigged pair made from MakeHuman by para on [OpenGameArt](https://opengameart.org/content/fps-arms-rigged-only), CC0, in jacket sleeves the build adds |
 | `Models/Drone`, `Rotor` and the effects | Modelled by the Blender build: the drone, its rotors, muzzle flash, sparks, bullet hole, bolt, casing, fireball, debris |
 | `Sounds` | Synthesised by `Tools/make_sounds.py`: shots, reloads, impacts, the drones, explosions, footsteps, the siren and the yard's ambience |
 | `Sky` | Poly Haven's `industrial_sunset_02_puresky`, turned so its sun is where the scene's sun light comes from |

@@ -227,7 +227,7 @@ def patch(path):
     json.dump(g, open(path, "w"), indent=1)
 
 
-def export(col, name):
+def export(col, name, extras=False):
     for o in bpy.context.view_layer.objects:
         o.select_set(o.name in col.objects)
     folder = os.path.join(OUT, name)
@@ -237,7 +237,7 @@ def export(col, name):
     path = os.path.join(folder, name + ".gltf")
     bpy.ops.export_scene.gltf(filepath=path, use_selection=True, export_format="GLTF_SEPARATE",
                               export_texture_dir="textures", export_image_format="AUTO", export_yup=True,
-                              export_apply=True, export_cameras=False, export_lights=False)
+                              export_apply=True, export_cameras=False, export_lights=False, export_extras=extras)
     patch(path)
     print("EXPORTED", path, flush=True)
 
@@ -262,8 +262,8 @@ def build_drone():
     shell = surface("metal_plate", (0.12, 0.13, 0.15))
     armour = surface("painted_metal_shutter", (0.8, 0.4, 0.05))
     dark = flat("Drone Joints", (0.04, 0.04, 0.045), metallic=0.8, roughness=0.35)
-    eye = flat("Drone Eye", (0.05, 0.0, 0.0), roughness=0.1, emissive=(1.0, 0.06, 0.03), strength=40)
-    lamp = flat("Drone Lamp", (0.05, 0.0, 0.0), roughness=0.3, emissive=(1.0, 0.1, 0.04), strength=12)
+    eye = flat("Drone Eye", (0.05, 0.0, 0.0), roughness=0.1, emissive=(1.0, 0.06, 0.03), strength=10)
+    lamp = flat("Drone Lamp", (0.05, 0.0, 0.0), roughness=0.3, emissive=(1.0, 0.1, 0.04), strength=4)
     glass = flat("Drone Lens Ring", (0.02, 0.02, 0.02), metallic=1.0, roughness=0.15)
 
     bm = bmesh.new()
@@ -352,22 +352,46 @@ def build_weapons():
     body, slide, hammer, trigger, magazine = pistol
     # The file shows the magazine beside the pistol; it goes in the grip.
     magazine.location = (0.0, 0.0, magazine.location.z)
-    col = collection("Pistol")
-    move_to([body, hammer, trigger, magazine], col)
-    export(col, "Pistol")
-    col = collection("Pistol Slide")
-    move_to([slide], col)
-    export(col, "PistolSlide")
+    # The moving parts are models of their own, in the pistol's space: the slide
+    # cycles on each shot, the magazine drops out and goes back in on a reload.
+    for name, parts in (("Pistol", [body, hammer, trigger]), ("PistolSlide", [slide]),
+                        ("PistolMagazine", [magazine])):
+        col = collection(name)
+        move_to(parts, col)
+        export(col, name)
 
     rifle = import_weapon("bolt_action_rifle_7_62", ["bolt_action_rifle_7_62", "bolt_action_rifle_7_62_scope",
-                                                     "bolt_action_rifle_7_62_wrap", "bolt_action_rifle_7_62_bolt_a",
-                                                     "bolt_action_rifle_7_62_trigger"])
+                                                     "bolt_action_rifle_7_62_wrap", "bolt_action_rifle_7_62_trigger",
+                                                     "bolt_action_rifle_7_62_bolt_a"])
+    bolt = rifle.pop()
     col = collection("Rifle")
     move_to(rifle, col)
     export(col, "Rifle")
+    col = collection("RifleBolt")
+    move_to([bolt], col)
+    centre_on_bore(bolt)
+    export(col, "RifleBolt", extras=True)
 
-    build_arms("PistolArms", PISTOL_HIP, PISTOL_GRIP)
-    build_arms("RifleArms", RIFLE_HIP, RIFLE_GRIP)
+    build_arms("Pistol", PISTOL_HIP, PISTOL_GRIP)
+    build_arms("Rifle", RIFLE_HIP, RIFLE_GRIP)
+
+
+def centre_on_bore(bolt):
+    """Moves the bolt's origin onto the bore, the axis its handle turns about, and records where that is.
+
+    The scene places the bolt there (glTF extras "pivot", engine axes, in the rifle's space), so
+    turning the entity about its forward axis lifts the handle as the real bolt does.
+    """
+    bolt.data.transform(bolt.matrix_world)
+    bolt.matrix_world = Matrix.Identity(4)
+    co = np.array([v.co for v in bolt.data.vertices])
+    # The bolt body is a cylinder along the bore (+Y) with the handle at its rear: its front
+    # part is cylinder alone, and the middle of that is the axis.
+    front = co[co[:, 1] > co[:, 1].min() + 0.6 * (co[:, 1].max() - co[:, 1].min())]
+    pivot = Vector(((front[:, 0].min() + front[:, 0].max()) / 2, co[:, 1].mean(),
+                    (front[:, 2].min() + front[:, 2].max()) / 2))
+    bolt.data.transform(Matrix.Translation(-pivot))
+    bolt["pivot"] = [pivot.x, pivot.z, -pivot.y]
 
 
 # ── the player's arms ────────────────────────────────────────────────────────
@@ -483,12 +507,29 @@ def build_arms(name, hip, grip):
     baked.materials.append(skin)
     baked.materials.append(sleeve)
     dress(baked, body)
-    arms = bpy.data.objects.new(name, baked)
-    arms.matrix_world = Matrix.Translation(-weapon) @ body.matrix_world
-    col.objects.link(arms)
+    # Each arm a model of its own: the support hand leaves the weapon on a reload.
+    for side, label in (("R", "ArmRight"), ("L", "ArmLeft")):
+        arm = bpy.data.objects.new(name + label, one_side(baked, body, side))
+        arm.matrix_world = Matrix.Translation(-weapon) @ body.matrix_world
+        col = collection(name + label)
+        col.objects.link(arm)
+        export(col, name + label)
     for o in (body, rig):
         bpy.data.objects.remove(o, do_unlink=True)
-    export(col, name)
+
+
+def one_side(mesh, body, side):
+    """A copy of the arms mesh with only the vertices that follow the bones of `side` ("L" or "R")."""
+    groups = {g.index for g in body.vertex_groups if g.name.endswith("." + side)}
+    keep = [sum(g.weight for g in v.groups if g.group in groups) > 0.5 for v in body.data.vertices]
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    bm.verts.ensure_lookup_table()
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not keep[v.index]], context="VERTS")
+    part = mesh.copy()
+    bm.to_mesh(part)
+    bm.free()
+    return part
 
 
 # ── effects ──────────────────────────────────────────────────────────────────
@@ -510,8 +551,8 @@ def spikes(name, material, col, count, length, width, spread, seed):
 
 def build_effects():
     col = collection("Muzzle Flash")
-    fire = flat("Muzzle Fire", (1.0, 0.6, 0.25), emissive=(1.0, 0.55, 0.2), strength=60)
-    core = flat("Muzzle Core", (1.0, 0.9, 0.7), emissive=(1.0, 0.85, 0.6), strength=120)
+    fire = flat("Muzzle Fire", (1.0, 0.6, 0.25), emissive=(1.0, 0.55, 0.2), strength=14)
+    core = flat("Muzzle Core", (1.0, 0.9, 0.7), emissive=(1.0, 0.85, 0.6), strength=24)
     spikes("Flash", fire, col, 7, 0.22, 0.018, 0.5, 3)
     spikes("Petal", fire, col, 5, 0.07, 0.02, 1.4, 5)
     bm = bmesh.new()
@@ -520,7 +561,7 @@ def build_effects():
     export(col, "MuzzleFlash")
 
     col = collection("Sparks")
-    spark = flat("Spark", (1.0, 0.8, 0.4), emissive=(1.0, 0.72, 0.35), strength=80)
+    spark = flat("Spark", (1.0, 0.8, 0.4), emissive=(1.0, 0.72, 0.35), strength=18)
     # Out of a surface along the engine's +Z (Blender -Y), as a bullet hole faces.
     spikes("Spark", spark, col, 9, 0.16, 0.006, 1.1, 11)
     for o in col.objects:
@@ -535,7 +576,7 @@ def build_effects():
     export(col, "BulletHole")
 
     col = collection("Bolt")
-    bolt = flat("Drone Bolt", (1.0, 0.1, 0.05), emissive=(1.0, 0.12, 0.05), strength=90)
+    bolt = flat("Drone Bolt", (1.0, 0.1, 0.05), emissive=(1.0, 0.12, 0.05), strength=20)
     bm = bmesh.new()
     bmesh.ops.create_uvsphere(bm, u_segments=12, v_segments=8, radius=1.0)
     bmesh.ops.scale(bm, vec=Vector((0.035, 0.4, 0.035)), verts=bm.verts)
@@ -548,7 +589,7 @@ def build_effects():
     export(col, "Casing")
 
     col = collection("Fireball")
-    flame = flat("Fireball", (1.0, 0.45, 0.12), emissive=(1.0, 0.42, 0.1), strength=30)
+    flame = flat("Fireball", (1.0, 0.45, 0.12), emissive=(1.0, 0.42, 0.1), strength=8)
     bm = bmesh.new()
     bmesh.ops.create_icosphere(bm, subdivisions=3, radius=0.5)
     for v in bm.verts:

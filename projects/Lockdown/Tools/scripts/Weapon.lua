@@ -4,26 +4,98 @@
 -- the hip and almost not at all aimed. What it hits takes the damage through
 -- TakeDamage (drones answer "hit" or "kill"); anything else gets a bullet hole
 -- and sparks. The rig this script sits on sways with the mouse, bobs with the
--- walk and kicks with each shot; the weapon models hang under it.
+-- walk and kicks with each shot; the weapon models hang under it, with the arms,
+-- the pistol's slide and magazine and the rifle's bolt as parts the animations move.
 
 local KEY_R, KEY_1, KEY_2 = 82, 49, 50
 local MOUSE_LEFT, MOUSE_RIGHT = 0, 1
 
+-- ── animations ───────────────────────────────────────────────────────────────
+-- A track is a list of keys { time, values... }, eased between keys. "gun" turns
+-- the weapon about its grip (offset x, y, z, then pitch, yaw, roll), "arm" moves
+-- the support arm the same way, "mag" moves the pistol's magazine (y, z), "slide"
+-- pulls the slide back, "bolt" turns the rifle's bolt handle up and draws it
+-- back (radians, metres). Events fire once, when the clock passes them. Times are
+-- seconds, matched to the sounds' own clacks (Tools/make_sounds.py).
+
+local REST6 = { 0, 0, 0, 0, 0, 0 }
+
+local function key(t, values)
+    local k = { t }
+    for _, v in ipairs(values) do k[#k + 1] = v end
+    return k
+end
+
+local PISTOL_CANT = { -0.02, 0.03, 0.02, 0.3, 0.1, -0.45 }
+local PISTOL_RELOAD = {
+    length = 1.55,
+    sound = "Sounds/reload_pistol.wav",
+    gun = { key(0, REST6), key(0.2, PISTOL_CANT), key(1.25, PISTOL_CANT), key(1.55, REST6) },
+    -- Out: the magazine falls free; in: the support hand brings a full one up into the grip.
+    mag = { { 0, 0, 0 }, { 0.06, 0, 0 }, { 0.2, -0.16, 0.02 }, { 0.42, -0.2, 0 }, { 0.58, -0.03, 0 },
+        { 0.62, 0, 0 } },
+    hideMag = { 0.2, 0.42 },
+    -- Down out of sight for the magazine, up with it, then back and forward over the slide.
+    arm = { key(0, REST6), key(0.12, REST6), key(0.32, { -0.04, -0.3, 0.08, -0.3, 0, 0 }),
+        key(0.42, { 0, -0.2, 0, 0, 0, 0 }), key(0.58, { 0, -0.03, 0, 0, 0, 0 }), key(0.68, REST6),
+        key(0.92, REST6), key(1.0, { 0.01, 0.05, 0.05, 0, 0, 0 }), key(1.06, { 0.01, 0.05, 0.1, 0, 0, 0 }),
+        key(1.16, { 0.01, 0.05, 0.05, 0, 0, 0 }), key(1.3, REST6) },
+    slide = { { 0, 0 }, { 0.98, 0 }, { 1.04, 0.035 }, { 1.14, 0.035 }, { 1.17, 0 } },
+    events = { { 0.2, "drop" } },
+}
+
+local RIFLE_CANT = { -0.03, 0.04, 0.06, 0.12, 0.15, -0.35 }
+local BOLT_OPEN, BOLT_BACK = 1.3, 0.075
+local function rifleReloadArm()
+    -- Back from the forend to the open action, a push down for each of the five rounds, and back.
+    local at = { -0.06, 0.05, 0.2, 0, 0, 0 }
+    local press = { -0.06, 0.025, 0.2, 0, 0, 0 }
+    local track = { key(0, REST6), key(0.25, REST6), key(0.5, at) }
+    for _, round in ipairs({ 0.6, 0.85, 1.1, 1.35, 1.6 }) do
+        track[#track + 1] = key(round - 0.04, at)
+        track[#track + 1] = key(round, press)
+        track[#track + 1] = key(round + 0.08, at)
+    end
+    track[#track + 1] = key(1.72, at)
+    track[#track + 1] = key(1.9, REST6)
+    return track
+end
+local RIFLE_RELOAD = {
+    length = 2.45,
+    sound = "Sounds/reload_rifle.wav",
+    gun = { key(0, REST6), key(0.3, RIFLE_CANT), key(2.15, RIFLE_CANT), key(2.45, REST6) },
+    bolt = { { 0, 0, 0 }, { 0.05, 0, 0 }, { 0.12, BOLT_OPEN, 0 }, { 0.27, BOLT_OPEN, BOLT_BACK },
+        { 1.86, BOLT_OPEN, BOLT_BACK }, { 1.98, BOLT_OPEN, 0 }, { 2.1, BOLT_OPEN, 0 }, { 2.2, 0, 0 } },
+    arm = rifleReloadArm(),
+    events = {},
+}
+
+-- After each rifle shot: up, back (the case flies out), forward, down.
+local CYCLE_CANT = { 0, 0, 0, 0.04, 0, -0.12 }
+local BOLT_CYCLE = {
+    length = 0.95,
+    gun = { key(0, REST6), key(0.25, CYCLE_CANT), key(0.75, CYCLE_CANT), key(0.95, REST6) },
+    bolt = { { 0, 0, 0 }, { 0.22, 0, 0 }, { 0.3, BOLT_OPEN, 0 }, { 0.42, BOLT_OPEN, BOLT_BACK },
+        { 0.55, BOLT_OPEN, BOLT_BACK }, { 0.66, BOLT_OPEN, 0 }, { 0.74, 0, 0 } },
+    events = { { 0.22, "cycle" }, { 0.4, "eject" } },
+}
+
 local WEAPONS = {
     {
         name = "P-38 PISTOL", model = "Pistol", flash = "Pistol Flash", port = "Pistol Port",
-        slide = "Pistol Slide",
-        damage = 34, interval = 0.14, magazine = 8, reserve = 48, reloadTime = 1.55,
+        slide = "Pistol Slide", mag = "Pistol Magazine", arm = "Pistol Arm Left",
+        damage = 34, interval = 0.14, magazine = 8, reserve = 48, reload = PISTOL_RELOAD,
         hipSpread = 0.012, aimSpread = 0.002, kick = 0.032, range = 150,
         hip = { 0.1, -0.13, -0.3 }, aim = { 0.0, -0.087, -0.26 }, fov = 74, aimFov = 60, scope = false,
-        shot = "Sounds/pistol_shot.wav", reload = "Sounds/reload_pistol.wav", casing = 1.0,
+        shot = "Sounds/pistol_shot.wav", casing = 1.0,
     },
     {
         name = "7.62 RIFLE", model = "Rifle", flash = "Rifle Flash", port = "Rifle Port",
-        damage = 140, interval = 1.1, magazine = 5, reserve = 25, reloadTime = 2.45,
+        bolt = "Rifle Bolt", arm = "Rifle Arm Left",
+        damage = 140, interval = 1.1, magazine = 5, reserve = 25, reload = RIFLE_RELOAD, cycle = BOLT_CYCLE,
         hipSpread = 0.03, aimSpread = 0.0, kick = 0.085, range = 400,
         hip = { 0.14, -0.17, -0.42 }, aim = { 0.0, -0.12, -0.3 }, fov = 74, aimFov = 18, scope = true,
-        shot = "Sounds/rifle_shot.wav", reload = "Sounds/reload_rifle.wav", casing = 1.6,
+        shot = "Sounds/rifle_shot.wav", casing = 1.6,
     },
 }
 
@@ -36,6 +108,28 @@ local function lerp(a, b, t) return a + (b - a) * t end
 
 local function approach(current, target, rate, dt)
     return current + (target - current) * math.min(1.0, rate * dt)
+end
+
+-- The values of a track at time t: eased between the keys either side, held past the ends.
+local function sample(track, t)
+    local out = {}
+    local first, last = track[1], track[#track]
+    if t <= first[1] or t >= last[1] then
+        local k = t <= first[1] and first or last
+        for i = 2, #k do out[i - 1] = k[i] end
+        return out
+    end
+    for i = 2, #track do
+        local b = track[i]
+        if t < b[1] then
+            local a = track[i - 1]
+            local u = (t - a[1]) / (b[1] - a[1])
+            u = u * u * (3 - 2 * u)
+            for j = 2, #a do out[j - 1] = lerp(a[j], b[j], u) end
+            return out
+        end
+    end
+    return out
 end
 
 local function isMetal(name)
@@ -52,6 +146,12 @@ local function faceAlong(n)
     return Vec3(-math.asin(math.max(-1, math.min(1, n.y))), math.atan(n.x, n.z), 0)
 end
 
+-- The camera's turn, for things that leave the weapon and should start lined up with it.
+local function viewTurn(self)
+    local f = self.camera:GetForward()
+    return Vec3(math.asin(math.max(-1, math.min(1, f.y))), math.atan(-f.x, -f.z), 0)
+end
+
 local function showAmmo(self)
     local w, s = WEAPONS[self.current], self.state[self.current]
     self.hud.weapon:SetText(w.name)
@@ -60,11 +160,44 @@ local function showAmmo(self)
     self.hud.reserve:SetText("/ " .. s.reserve)
 end
 
+-- Puts every animated part of weapon `s` where an animation says, or at rest without one.
+local function pose(s, anim, t)
+    local gun = anim and anim.gun and sample(anim.gun, t) or REST6
+    s.entity:SetRotation(gun[4], gun[5], gun[6])
+    s.animOffset = gun
+    local arm = anim and anim.arm and sample(anim.arm, t) or REST6
+    s.arm:SetPosition(arm[1], arm[2], arm[3])
+    s.arm:SetRotation(arm[4], arm[5], arm[6])
+    if s.mag then
+        local mag = anim and anim.mag and sample(anim.mag, t) or { 0, 0 }
+        s.mag:SetPosition(0, mag[1], mag[2])
+        local hide = anim and anim.hideMag
+        s.mag:SetEnabled(not (hide and t >= hide[1] and t < hide[2]))
+    end
+    if s.bolt then
+        local bolt = anim and anim.bolt and sample(anim.bolt, t) or { 0, 0 }
+        s.bolt:SetPosition(s.boltRest.x, s.boltRest.y, s.boltRest.z + bolt[2])
+        s.bolt:SetRotation(0, 0, bolt[1])
+    end
+end
+
+local function play(self, anim)
+    self.anim = anim
+    self.animTime = 0.0
+    self.animEvent = 1
+end
+
+local function stopAnimation(self)
+    self.anim = nil
+    pose(self.state[self.current], nil, 0)
+end
+
 local function equip(self, index, now)
     if index == self.current and not now then
         return
     end
     if now then
+        stopAnimation(self)
         for i, s in ipairs(self.state) do
             s.entity:SetEnabled(i == index)
         end
@@ -73,6 +206,7 @@ local function equip(self, index, now)
         return
     end
     -- Lower the weapon in hand; the other comes up when it is out of sight.
+    stopAnimation(self)
     self.pending = index
     self.switching = 0.5
     self.reloading = 0.0
@@ -84,11 +218,13 @@ local function reload(self)
     if self.reloading > 0 or self.switching > 0 or s.rounds >= w.magazine or s.reserve <= 0 then
         return
     end
-    self.reloading = w.reloadTime
-    PlaySound(w.reload, { volume = 0.8 })
+    self.reloading = w.reload.length
+    play(self, w.reload)
+    PlaySound(w.reload.sound, { volume = 0.8 })
 end
 
-local function ejectCasing(self, w, s, right, up, forward)
+local function ejectCasing(self, w, s)
+    local right, up, forward = self.camera:GetRight(), self.camera:GetUp(), self.camera:GetForward()
     local casing = Instantiate(self.templates.casing, s.port:GetWorldPosition(),
         Vec3(math.random() * 3, math.random() * 3, 0))
     if not casing then
@@ -103,6 +239,30 @@ local function ejectCasing(self, w, s, right, up, forward)
         pv.y + right.y * out + up.y * lift - forward.y * 0.4,
         pv.z + right.z * out + up.z * lift - forward.z * 0.4)
     casing:SetAngularVelocity((math.random() - 0.5) * 30, (math.random() - 0.5) * 30, (math.random() - 0.5) * 30)
+end
+
+local function dropMagazine(self, s)
+    -- The magazine model sits in the grip relative to the pistol's origin: the copy starts there too.
+    local mag = Instantiate(self.templates.magazine, s.entity:GetWorldPosition(), viewTurn(self))
+    if not mag then
+        return
+    end
+    mag:SetName("Magazine")
+    local pv = self.player:GetLinearVelocity()
+    local down = self.camera:GetUp()
+    mag:SetLinearVelocity(pv.x - down.x * 1.5, pv.y - down.y * 1.5, pv.z - down.z * 1.5)
+    mag:SetAngularVelocity((math.random() - 0.5) * 6, (math.random() - 0.5) * 6, (math.random() - 0.5) * 6)
+end
+
+local function onEvent(self, name)
+    local w, s = WEAPONS[self.current], self.state[self.current]
+    if name == "drop" then
+        dropMagazine(self, s)
+    elseif name == "cycle" then
+        PlaySound("Sounds/bolt_cycle.wav", { volume = 0.75 })
+    elseif name == "eject" then
+        ejectCasing(self, w, s)
+    end
 end
 
 local function offset(point, normal, distance)
@@ -156,7 +316,12 @@ local function fire(self)
     s.flash:SetRotation(0, 0, math.random() * math.pi * 2)
     self.recoil = 1.0
     self.player:Call("Kick", w.kick * (1.0 - 0.4 * self.aim), (math.random() - 0.5) * w.kick * 0.4)
-    ejectCasing(self, w, s, right, up, forward)
+    -- A self-loader throws its case at once; the bolt action when the bolt is worked.
+    if w.cycle then
+        play(self, w.cycle)
+    else
+        ejectCasing(self, w, s)
+    end
 
     local distance, hit, point, normal = RaycastWorld(eye, dir, w.range, self.player)
     if not hit then
@@ -175,7 +340,7 @@ function OnCreate(self)
     self.camera = Find("Camera")
     self.game = Find("Game")
     self.templates = { impact = Find("Template Impact"), sparks = Find("Template Sparks"),
-        casing = Find("Template Casing") }
+        casing = Find("Template Casing"), magazine = Find("Template Magazine") }
     self.hud = { ammo = Find("HUD Ammo"), reserve = Find("HUD Reserve"), weapon = Find("HUD Weapon"),
         scope = Find("HUD Scope") }
     self.crosshair = { Find("HUD Cross Top"), Find("HUD Cross Bottom"), Find("HUD Cross Left"),
@@ -183,14 +348,24 @@ function OnCreate(self)
 
     self.state = {}
     for i, w in ipairs(WEAPONS) do
-        self.state[i] = { rounds = w.magazine, reserve = w.reserve, entity = Find(w.model),
-            flash = Find(w.flash), port = Find(w.port), slide = w.slide and Find(w.slide) or nil }
+        local s = { rounds = w.magazine, reserve = w.reserve, entity = Find(w.model), flash = Find(w.flash),
+            port = Find(w.port), arm = Find(w.arm), animOffset = REST6 }
+        s.slide = w.slide and Find(w.slide) or nil
+        s.mag = w.mag and Find(w.mag) or nil
+        s.bolt = w.bolt and Find(w.bolt) or nil
+        if s.bolt then
+            s.boltRest = s.bolt:GetPosition()
+        end
+        self.state[i] = s
     end
     self.current = 1
     self.cooldown = 0.0
     self.reloading = 0.0
     self.switching = 0.0
     self.pending = nil
+    self.anim = nil
+    self.animTime = 0.0
+    self.animEvent = 1
     self.aim = 0.0
     self.flashTime = 0.0
     self.recoil = 0.0
@@ -223,6 +398,23 @@ function AddReserve(self, pistol, rifle)
     self.state[1].reserve = self.state[1].reserve + pistol
     self.state[2].reserve = self.state[2].reserve + rifle
     showAmmo(self)
+end
+
+local function advanceAnimation(self, dt)
+    if not self.anim then
+        return
+    end
+    local anim = self.anim
+    self.animTime = self.animTime + dt
+    while anim.events[self.animEvent] and self.animTime >= anim.events[self.animEvent][1] do
+        onEvent(self, anim.events[self.animEvent][2])
+        self.animEvent = self.animEvent + 1
+    end
+    if self.animTime >= anim.length then
+        stopAnimation(self)
+    else
+        pose(self.state[self.current], anim, self.animTime)
+    end
 end
 
 function OnUpdate(self, dt)
@@ -259,6 +451,7 @@ function OnUpdate(self, dt)
             showAmmo(self)
         end
     end
+    advanceAnimation(self, dt)
 
     local busy = self.reloading > 0 or self.switching > 0
     if active then
@@ -280,8 +473,8 @@ function OnUpdate(self, dt)
         end
     end
 
-    -- Aim down sights.
-    local aiming = active and not busy and Input.IsMouseButtonPressed(MOUSE_RIGHT)
+    -- Aim down sights: not while the hands are busy with the weapon.
+    local aiming = active and not busy and self.anim == nil and Input.IsMouseButtonPressed(MOUSE_RIGHT)
     self.aim = approach(self.aim, aiming and 1.0 or 0.0, 12.0, dt)
     local scoped = w.scope and self.aim > 0.92
     self.hud.scope:SetVisible(scoped)
@@ -309,18 +502,21 @@ function OnUpdate(self, dt)
 
     self.recoil = approach(self.recoil, 0.0, 14.0, dt)
     local lower = 0.0
-    if self.reloading > 0 then
-        lower = math.sin(math.min(1.0, (w.reloadTime - self.reloading) / w.reloadTime) * math.pi) * 0.6
-    elseif self.switching > 0 then
+    if self.switching > 0 then
         lower = math.sin(math.min(1.0, (0.5 - self.switching) / 0.5) * math.pi)
     end
 
-    self:SetPosition(lerp(w.hip[1], w.aim[1], self.aim) - w.hip[1] + self.sway.x + bobX,
-        lerp(w.hip[2], w.aim[2], self.aim) - w.hip[2] + self.sway.y + bobY - lower * 0.12,
-        lerp(w.hip[3], w.aim[3], self.aim) - w.hip[3] + self.recoil * 0.035)
+    local held = s.animOffset
+    self:SetPosition(lerp(w.hip[1], w.aim[1], self.aim) - w.hip[1] + self.sway.x + bobX + held[1],
+        lerp(w.hip[2], w.aim[2], self.aim) - w.hip[2] + self.sway.y + bobY - lower * 0.12 + held[2],
+        lerp(w.hip[3], w.aim[3], self.aim) - w.hip[3] + self.recoil * 0.035 + held[3])
     self:SetRotation(self.recoil * 0.06 * (1.0 - 0.6 * self.aim) - lower * 0.6, self.sway.x * 2.0,
         lower * 0.35)
     if s.slide then
-        s.slide:SetPosition(0, 0, self.recoil > 0.55 and 0.032 or 0.0)
+        local back = self.recoil > 0.55 and 0.032 or 0.0
+        if self.anim and self.anim.slide then
+            back = sample(self.anim.slide, self.animTime)[1]
+        end
+        s.slide:SetPosition(0, 0, back)
     end
 end

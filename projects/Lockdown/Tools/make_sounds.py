@@ -170,6 +170,29 @@ def reload_rifle():
     return finish(yard(rng, mix(*parts), wet=0.15, tail=0.5))
 
 
+def bolt_cycle():
+    """Working the rifle's bolt between shots: up, back, forward, down."""
+    rng = np.random.default_rng(25)
+    n = 0.7
+    parts = [at(clack(rng, 1200, 6000, 0.012), 0.0, n) * 0.7,
+             at(band(noise(rng, 0.1), 900, 5000) * np.hanning(int(0.1 * RATE)) * 0.35, 0.06, n),
+             at(clack(rng, 1500, 7000, 0.01), 0.17, n),
+             at(band(noise(rng, 0.1), 900, 5000) * np.hanning(int(0.1 * RATE)) * 0.35, 0.27, n),
+             at(clack(rng, 1000, 6000, 0.02, [1400, 2400, 3900]), 0.38, n),
+             at(clack(rng, 1500, 7000, 0.012), 0.48, n) * 0.7]
+    return finish(yard(rng, mix(*parts), wet=0.15, tail=0.5), peak=0.8)
+
+
+def mag_drop():
+    """An empty magazine landing on asphalt: a light, hollow clatter."""
+    rng = np.random.default_rng(26)
+    n = 0.6
+    hit = modes(rng, [1900, 3100, 4700], [0.04, 0.03, 0.02], n, spread=0.05)
+    bounce = at(modes(rng, [2100, 3400], [0.03, 0.02], 0.2, spread=0.05), 0.11, n) * 0.4
+    return finish(yard(rng, hit + bounce + band(noise(rng, n), 1500) * decay(n, 0.005), wet=0.2, tail=0.5),
+                  peak=0.55)
+
+
 def dry_fire():
     rng = np.random.default_rng(23)
     return finish(mix(clack(rng, 2500, 9000, 0.004), at(clack(rng, 2000, 8000, 0.006), 0.03, 0.12) * 0.5))
@@ -390,6 +413,8 @@ def main():
     write("reload_pistol", reload_pistol())
     write("reload_rifle", reload_rifle())
     write("switch_weapon", switch_weapon())
+    write("bolt_cycle", bolt_cycle())
+    write("mag_drop", mag_drop())
     for i in range(3):
         write(f"casing_{i + 1}", casing(70 + i))
         write(f"impact_concrete_{i + 1}", impact_concrete(80 + i))

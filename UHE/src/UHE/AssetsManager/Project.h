@@ -21,19 +21,24 @@ namespace UHE
  * @brief The window an exported game opens (the `Window` block of the manifest).
  *
  * The runtime creates its window from these; the player can still override
- * the mode, size and VSync on the command line (-windowed, -borderless,
- * -fullscreen, -width, -height, -vsync on|off).
+ * the mode, size, VSync and render scale on the command line (-windowed,
+ * -borderless, -fullscreen, -width, -height, -vsync on|off, -renderscale).
  */
 struct UHE_API ProjectWindowSettings
 {
     static constexpr u32 kMinSize = 320;
     static constexpr u32 kMaxSize = 16384;
+    static constexpr float kMinRenderScale = 0.5f;
 
     std::string Title; ///< empty: the project's name
     u32 Width = 1280;  ///< windowed size, within [kMinSize, kMaxSize]
     u32 Height = 720;
     WindowMode Mode = WindowMode::Windowed; ///< Borderless and Fullscreen use the monitor's desktop resolution
     bool VSync = true;
+    /// The share of the window's width and height the 3D scene is drawn at,
+    /// within [kMinRenderScale, 1]; the tonemap scales it up and the UI stays
+    /// sharp. Below 1 a slow GPU shades a fraction of the pixels.
+    float RenderScale = 1.0f;
 };
 
 /// @brief "Windowed", "Borderless" or "Fullscreen".

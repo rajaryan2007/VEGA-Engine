@@ -2987,6 +2987,13 @@ void Editor::DrawPreferencesContent()
         ImGui::SameLine();
         changed |= ImGui::Checkbox("VSync##GameVSync", &window.VSync);
 
+        ImGui::SetNextItemWidth(160.0f);
+        ImGui::SliderFloat("Render scale##GameRenderScale", &window.RenderScale, ProjectWindowSettings::kMinRenderScale,
+                           1.0f, "%.2f");
+        changed |= ImGui::IsItemDeactivatedAfterEdit();
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Share of the window's resolution the game draws its 3D scene at; the UI stays sharp");
+
         if (changed)
         {
             std::string error;

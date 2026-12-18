@@ -132,23 +132,32 @@ int main()
     }
 
     // ── the game window ─────────────────────────────────────────────────────
-    reloaded.Window = {.Title = "Snake!", .Width = 1600, .Height = 900, .Mode = WindowMode::Borderless, .VSync = false};
+    reloaded.Window = {.Title = "Snake!",
+                       .Width = 1600,
+                       .Height = 900,
+                       .Mode = WindowMode::Borderless,
+                       .VSync = false,
+                       .RenderScale = 0.75f};
     Check(Project::Save(reloaded, &error), "window: saved with the manifest");
     ProjectInfo windowed;
     Check(Project::Load(gameRoot, windowed, &error) && windowed.Window.Title == "Snake!" &&
               windowed.Window.Width == 1600 && windowed.Window.Height == 900 &&
-              windowed.Window.Mode == WindowMode::Borderless && !windowed.Window.VSync,
+              windowed.Window.Mode == WindowMode::Borderless && !windowed.Window.VSync &&
+              windowed.Window.RenderScale == 0.75f,
           "window: every field round-trips");
 
     const fs::path oddWindow = sandbox / "windows" / "OddWindow"; // not in the scanned folder
     WriteFile(oddWindow / Project::kManifestName, "Project:\n  Name: Odd\n  Window:\n    Width: 0\n"
-                                                  "    Height: 999999\n    Mode: FULLSCREEN\n    VSync: maybe\n");
+                                                  "    Height: 999999\n    Mode: FULLSCREEN\n    VSync: maybe\n"
+                                                  "    RenderScale: 0.1\n");
     ProjectInfo odd;
     Check(Project::Load(oddWindow, odd, &error), "window: an odd block still loads");
     Check(odd.Window.Width == ProjectWindowSettings::kMinSize && odd.Window.Height == ProjectWindowSettings::kMaxSize,
           "window: sizes are clamped");
     Check(odd.Window.Mode == WindowMode::Fullscreen, "window: the mode is read in any case");
     Check(odd.Window.VSync, "window: an unreadable value keeps its default");
+    Check(odd.Window.RenderScale == ProjectWindowSettings::kMinRenderScale,
+          "window: a render scale below the floor is raised to it");
     Check(ParseWindowMode("Exclusive", WindowMode::Windowed) == WindowMode::Windowed,
           "window: an unknown mode falls back");
 

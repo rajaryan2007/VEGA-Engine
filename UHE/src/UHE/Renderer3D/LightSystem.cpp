@@ -65,14 +65,24 @@ LightData MakeArea(const glm::vec3& position, const glm::quat& rotation, const A
 
 } // namespace
 
-std::vector<LightData> LightSystem::ExtractLights(entt::registry& registry)
+std::vector<LightData> LightSystem::ExtractLights(entt::registry& registry,
+                                                  const std::unordered_set<entt::entity>* hidden)
 {
     std::vector<LightData> lights;
-
+    // A light that is there but hidden still counts: switching every light off
+    // must give a dark scene, not the fallback.
+    bool anyLight = false;
+    const auto isHidden = [&](entt::entity entity)
+    {
+        anyLight = true;
+        return hidden != nullptr && hidden->contains(entity);
+    };
 
     auto dirLightView = registry.view<TransformComponent, DirectionalLightComponent>();
     for (auto entity : dirLightView)
     {
+        if (isHidden(entity))
+            continue;
         auto [transform, light] = dirLightView.get<TransformComponent, DirectionalLightComponent>(entity);
 
         auto q = glm::quat(transform.Rotation);
@@ -85,6 +95,8 @@ std::vector<LightData> LightSystem::ExtractLights(entt::registry& registry)
     auto pointLightView = registry.view<TransformComponent, PointLightComponent>();
     for (auto entity : pointLightView)
     {
+        if (isHidden(entity))
+            continue;
         auto [transform, light] = pointLightView.get<TransformComponent, PointLightComponent>(entity);
 
         lights.push_back(
@@ -94,6 +106,8 @@ std::vector<LightData> LightSystem::ExtractLights(entt::registry& registry)
     auto spotLightView = registry.view<TransformComponent, SpotLightComponent>();
     for (auto entity : spotLightView)
     {
+        if (isHidden(entity))
+            continue;
         auto [transform, light] = spotLightView.get<TransformComponent, SpotLightComponent>(entity);
 
         auto q = glm::quat(transform.Rotation);
@@ -106,6 +120,8 @@ std::vector<LightData> LightSystem::ExtractLights(entt::registry& registry)
     auto areaLightView = registry.view<TransformComponent, AreaLightComponent>();
     for (auto entity : areaLightView)
     {
+        if (isHidden(entity))
+            continue;
         auto [transform, light] = areaLightView.get<TransformComponent, AreaLightComponent>(entity);
         lights.push_back(MakeArea(transform.Translation, glm::quat(transform.Rotation), light));
     }
@@ -124,7 +140,7 @@ std::vector<LightData> LightSystem::ExtractLights(entt::registry& registry)
             continue;
 
         const auto& punctual = mc.ModelData->GetPunctualLights();
-        if (punctual.empty())
+        if (punctual.empty() || isHidden(entity))
             continue;
 
         for (const auto& node : mc.ModelData->GetNodes())
@@ -165,7 +181,7 @@ std::vector<LightData> LightSystem::ExtractLights(entt::registry& registry)
     }
 
     // Default fallback if no lights were found from any source (scene components or glTF).
-    if (lights.empty())
+    if (lights.empty() && !anyLight)
     {
         LightData fallback;
         fallback.Type_Radius_Pad = glm::vec4(0.0f, 0.0f, 0.0f, 0.0f); // Type = 0 (Directional)

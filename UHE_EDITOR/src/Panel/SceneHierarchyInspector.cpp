@@ -410,6 +410,12 @@ void SceneHierarchyPanel::DrawComponents(Entity entity)
     const float addWidth = ImGui::CalcTextSize(addLabel, nullptr, true).x + style.FramePadding.x * 2.0f;
     if (entity.HasComponent<TagComponent>())
     {
+        bool enabled = entity.GetComponent<TagComponent>().Enabled;
+        if (ImGui::Checkbox("##Enabled", &enabled))
+            m_Context->SetEntityEnabled(entity, enabled);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+            ImGui::SetTooltip("Enabled: off hides this entity and its children");
+        ImGui::SameLine();
         auto& tag = entity.GetComponent<TagComponent>().Tag;
         char buffer[256];
         memset(buffer, 0, sizeof(buffer));

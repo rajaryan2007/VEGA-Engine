@@ -159,6 +159,7 @@ void Application::Run()
         m_Window->OnUpdate();
         if (!m_Running)
             break; // the poll delivered a close
+        Input::BeginFrame();
 
         UHE::Profiler::BeginFrame();
         {

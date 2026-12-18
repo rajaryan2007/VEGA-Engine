@@ -709,6 +709,186 @@ end
         scene->OnRuntimeStop();
     }
 
+    section("templates, calls between scripts, visibility, lights, camera, rays");
+    {
+        // What a shooter is built from: enemies instantiated from a hidden
+        // template, a bullet telling an enemy it was hit, hiding, a muzzle
+        // flash light, aim zoom, aiming along a parented gun, and hit scans.
+        const std::string enemy = WriteScript("enemy.lua", R"(
+function OnCreate(self)
+    self.health = 3
+    self:SetName("Enemy")
+end
+function TakeDamage(self, amount)
+    self.health = self.health - amount
+    if self.health <= 0 then
+        self:Destroy()
+        return "dead", 0
+    end
+    return "hurt", self.health
+end
+function Explode(self)
+    error("boom")
+end
+)");
+        const std::string head = WriteScript("head.lua", "function OnCreate(self) self:SetName('Head') end\n");
+        const std::string game = WriteScript("game.lua", R"(
+-- Rounded first, so a component of -1e-8 reads 0.00 rather than -0.00.
+local function r(x) return math.floor(x * 100 + 0.5) / 100 end
+local function vec(v) return v and string.format("%.2f,%.2f,%.2f", r(v.x), r(v.y), r(v.z)) or "nil" end
+function OnUpdate(self, dt)
+    if self.done then return end
+    self.done = true
+    local out = {}
+    local function put(...)
+        for i = 1, select("#", ...) do out[#out + 1] = tostring((select(i, ...))) end
+    end
+
+    local template = Find("EnemyTemplate")
+    local a = Instantiate(template, Vec3(2, 1, 0))
+    local b = Instantiate(template)
+    put(a:GetName(), a:IsEnabled(), template:IsEnabled(), a:HasRigidBody(), template:HasRigidBody(),
+        a:GetID() ~= template:GetID(), vec(a:GetPosition()))
+    put(a:Call("TakeDamage", 1))
+    put(select("#", a:Call("Missing")), b:Call("Explode"), select("#", b:Call("TakeDamage", 1)))
+    put(a:Call("TakeDamage", 5))
+    put(a:IsValid(), select("#", a:Call("TakeDamage", 1)))
+    b:SetEnabled(false)
+    put(b:IsEnabled(), b:HasRigidBody())
+
+    local lamp = Find("Lamp")
+    lamp:SetLightIntensity(5)
+    lamp:SetLightColor(1, 0.5, 0)
+    put(lamp:GetLightIntensity(), Find("Floor"):GetLightIntensity())
+    local camera = Find("Camera")
+    camera:SetFieldOfView(30)
+    put(string.format("%.1f", camera:GetFieldOfView()))
+
+    local gun = Find("Gun")
+    put(vec(gun:GetForward()), vec(gun:GetRight()), vec(gun:GetUp()))
+
+    local range, hit, point, normal = RaycastWorld(Vec3(0, 3, 0), Vec3(0, -1, 0), 10)
+    put(string.format("%.2f", range), hit and hit:GetName(), vec(point), vec(normal))
+    put((RaycastWorld(Vec3(0, 3, 0), Vec3(0, 1, 0), 10)))
+    put((RaycastWorld(Vec3(0, 3, 0), Vec3(0, -1, 0), 10, Find("Floor"))))
+
+    local sound = PlaySound("Sounds/shot.wav", {volume = 0.5, pitch = 1.2, position = Vec3(1, 0, 0), loop = true})
+    StopSound(sound)
+    self:PlayAudio()
+    self:StopAudio()
+    local dx, dy = Input.GetMouseDelta()
+    Input.SetCursorLocked(true)
+    put(sound, dx, dy, Input.GetMouseWheel(), Input.IsCursorLocked())
+    Find("Report"):SetText(table.concat(out, " "))
+end
+)");
+        Ref<Scene> scene = CreateRef<Scene>();
+        Entity floor = scene->CreateEntity("Floor");
+        floor.GetComponent<TransformComponent>().Translation = {0.0f, -0.5f, 0.0f};
+        floor.AddComponent<RigidBody3DComponent>();
+        floor.AddComponent<BoxCollider3DComponent>().HalfExtent = {5.0f, 0.5f, 5.0f};
+        Entity templ = SpawnScripted(*scene, "EnemyTemplate", enemy);
+        templ.GetComponent<TransformComponent>().Translation = {-3.0f, 4.0f, 0.0f};
+        templ.AddComponent<RigidBody3DComponent>().Type = RigidBody3DComponent::BodyType::Dynamic;
+        templ.AddComponent<BoxCollider3DComponent>().HalfExtent = {0.3f, 0.9f, 0.3f};
+        templ.GetComponent<TagComponent>().Enabled = false;
+        Entity templHead = SpawnScripted(*scene, "EnemyHead", head);
+        scene->ReparentEntity(templHead, templ);
+        Entity lamp = scene->CreateEntity("Lamp");
+        lamp.AddComponent<PointLightComponent>();
+        scene->CreateEntity("Camera").AddComponent<CameraComponent>();
+        // Turned a quarter each: the gun faces back along +Z only through its parent.
+        Entity body = scene->CreateEntity("Body");
+        body.GetComponent<TransformComponent>().Rotation = {0.0f, glm::half_pi<float>(), 0.0f};
+        Entity gun = scene->CreateEntity("Gun");
+        scene->ReparentEntity(gun, body);
+        gun.GetComponent<TransformComponent>().Rotation = {0.0f, glm::half_pi<float>(), 0.0f};
+        Entity player = SpawnScripted(*scene, "Game", game);
+        player.AddComponent<AudioSourceComponent>().SoundPath = "Sounds/step.wav";
+        Entity report = scene->CreateEntity("Report");
+        report.AddComponent<UITextComponent>();
+
+        Start(*scene);
+        check(templ.GetComponent<TagComponent>().Tag == "EnemyTemplate" &&
+                  templHead.GetComponent<TagComponent>().Tag == "EnemyHead",
+              "a hidden template's scripts do not start");
+        Step(*scene, 1.0f / 60.0f);
+        const std::string text = report.GetComponent<UITextComponent>().Text;
+        std::cout << "  script reported: " << text << "\n";
+        std::vector<std::string> got;
+        std::istringstream words(text);
+        for (std::string word; words >> word;)
+            got.push_back(word);
+        const auto at = [&got](size_t i) { return i < got.size() ? got[i] : std::string("<missing>"); };
+
+        check(at(0) == "Enemy" && at(1) == "true" && at(2) == "false",
+              "Instantiate starts the copy's script at once and shows it; the template stays hidden");
+        check(at(3) == "true" && at(4) == "false", "the copy gets a rigid body in Play; the hidden template has none");
+        check(at(5) == "true" && at(6) == "2.00,1.00,0.00", "the copy has a new id and stands where it was put");
+        check(at(7) == "hurt" && at(8) == "2", "Call runs the other script's function and returns its results");
+        check(at(9) == "0", "Call of a function the script does not define returns nothing");
+        check(at(10) == "nil" && at(11) == "0",
+              "an error in the callee returns nothing and disables the callee, not the caller");
+        check(at(12) == "dead" && at(13) == "0" && at(14) == "false" && at(15) == "0",
+              "a callee that destroys its own entity returns its results; the entity is then invalid");
+        check(at(16) == "false" && at(17) == "false", "SetEnabled(false) hides the entity and removes its body");
+        check(at(18) == "5.0" && at(19) == "nil", "a light's intensity round-trips; an entity with no light has none");
+        check(at(20) == "30.0", "the field of view round-trips in degrees");
+        check(at(21) == "0.00,0.00,1.00" && at(22) == "-1.00,0.00,0.00" && at(23) == "0.00,1.00,0.00",
+              "a child's forward, right and up come from its world transform");
+        check(at(24) == "3.00" && at(25) == "Floor" && at(26) == "0.00,0.00,0.00" && at(27) == "0.00,1.00,0.00",
+              "RaycastWorld returns the distance, the entity, the point and the normal it hit");
+        check(at(28) == "nil" && at(29) == "nil", "a ray that hits nothing, or only the ignored entity, is nil");
+        check(at(30) == "nil" && at(31) == "0.0" && at(32) == "0.0" && at(33) == "0.0" && at(34) == "false",
+              "with no window or audio device, sound is nil and the mouse reads still and unlocked");
+        check(got.size() == 35, "the script reported every value");
+
+        const auto& lampLight = lamp.GetComponent<PointLightComponent>();
+        check(lampLight.Intensity == 5.0f && lampLight.Color == glm::vec3(1.0f, 0.5f, 0.0f),
+              "SetLightIntensity and SetLightColor reach the component");
+        check(std::abs(glm::degrees(scene->GetRegistry()
+                                        .view<CameraComponent>()
+                                        .get<CameraComponent>(*scene->GetRegistry().view<CameraComponent>().begin())
+                                        .Camera.GetProjectionFOV()) -
+                       30.0f) < 1e-3f,
+              "SetFieldOfView reaches the camera");
+
+        int heads = 0;
+        int templateHeads = 0;
+        Entity copy;
+        Entity copyHead;
+        for (auto handle : scene->GetRegistry().view<TagComponent>())
+        {
+            const std::string& name = scene->GetRegistry().get<TagComponent>(handle).Tag;
+            heads += name == "Head" ? 1 : 0;
+            templateHeads += name == "EnemyHead" ? 1 : 0;
+            if (name == "Head")
+                copyHead = Entity{handle, scene.get()};
+            if (name == "Enemy")
+                copy = Entity{handle, scene.get()};
+        }
+        check(heads == 1 && templateHeads == 1, "the copy's child was copied and its script started");
+        check(copy && copyHead && scene->GetParentEntity(copyHead) == copy,
+              "the copied child hangs under the copy, not under the template");
+        check(copy && copy.HasComponent<ScriptComponent>() && copy.HasComponent<BoxCollider3DComponent>() &&
+                  copy.GetComponent<BoxCollider3DComponent>().HalfExtent == glm::vec3(0.3f, 0.9f, 0.3f),
+              "the copy carries the template's components");
+
+        scene->PrepareRenderFrame(true);
+        const auto& hidden = scene->GetHiddenEntities();
+        check(copy && copyHead && hidden.contains(copy) && hidden.contains(copyHead) && hidden.contains(templ) &&
+                  !hidden.contains(lamp),
+              "a disabled entity and its children are not drawn");
+        check(engine.ErroredInstanceCount() == 1, "only the script whose function errored is disabled");
+
+        // Shown again, the copy gets its body back where it is.
+        scene->SetEntityEnabled(copy, true);
+        check(copy.GetComponent<RigidBody3DComponent>().RuntimeBodyID != 0xFFFFFFFFu,
+              "showing an entity again builds its body");
+        ScriptEngine::Get().OnSceneStop(*scene);
+        scene->OnRuntimeStop();
+    }
+
     section("headless session: a project's scene with no device");
     {
         // A project on disk, as the server opens one: a box falls onto a

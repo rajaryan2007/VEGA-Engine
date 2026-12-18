@@ -79,6 +79,31 @@ public:
     void DestroyEntity(Entity entity);
 
     /**
+     * @brief Copies \p source and everything under it, every component, into a
+     *        new root entity at a world pose, with \p source's world scale.
+     *
+     * The copies take new ids (seed-derived while running) and references
+     * inside the tree (model nodes, joints, sequence tracks) name the copies.
+     * In Play the copies' 3D bodies are built at once; their joints and 2D
+     * bodies are not (those are made when Play starts), and their scripts
+     * start on the next script update unless the caller starts them.
+     */
+    Entity DuplicateEntity(Entity source, const glm::vec3& position, const glm::quat& rotation);
+
+    /**
+     * @brief Shows or hides \p entity and everything under it (TagComponent::Enabled).
+     *
+     * Hidden entities are not drawn or lit and their scripts do not run. In Play
+     * a hidden entity's 3D body is destroyed, with its joints, and built again
+     * where the entity is when it is shown; a 2D body is disabled.
+     */
+    void SetEntityEnabled(Entity entity, bool enabled);
+    /// @brief Whether \p entity and all its parents are enabled.
+    [[nodiscard]] bool IsEntityActive(Entity entity);
+    /// @brief The entities the last world-transform build found hidden; the renderer skips them.
+    [[nodiscard]] const std::unordered_set<entt::entity>& GetHiddenEntities() const { return m_HiddenEntities; }
+
+    /**
      * @brief Sets every unmuted track's target to its value at \p time.
      *
      * Used by playback in Play and by the editor's Sequencer preview. A track
@@ -299,6 +324,11 @@ private:
     void UpdateTerrains();
     /// Adds a static Jolt heightfield body for every terrain with a collider (OnRuntimeStart).
     void CreateTerrainBodies();
+    /// Builds and adds the Jolt body of \p entity's RigidBody3DComponent at its world pose.
+    void CreateRigidBody3D(entt::entity entity);
+    /// Copies every component but the id and the hierarchy from \p srcEntity
+    /// onto \p newEntity, which CreateEntity made (Copy, DuplicateEntity).
+    static void CopyComponents(const entt::registry& srcRegistry, entt::entity srcEntity, Entity newEntity);
     // Attach 'child' under 'parent' WITHOUT preserving its world transform:
     // the local transform is kept as-is (new entities appear at the parent's
     // origin). ReparentEntity is the world-preserving variant.
@@ -355,6 +385,8 @@ private:
     // UUID-keyed view of the same cache; used by the editor UI (stable across
     // entity destruction during iteration).
     std::unordered_map<u64, glm::mat4> m_WorldTransformByUUID;
+    // Disabled entities and their descendants, found by the same walk.
+    std::unordered_set<entt::entity> m_HiddenEntities;
 
     // UUID index maintenance (friends SceneSerializer/Entity also rely on it
     // via Copy/Deserialize restoring IDs).

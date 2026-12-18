@@ -453,29 +453,11 @@ void Editor::OnUpdate(UHE::Timestep ts)
     // which samples the scene colour this pass renders.
     DeclareSceneGraphPass(renderTs, runtimeScene);
 
-    // The editor camera is the listener while editing; playing uses the scene's
-    // primary camera so 3D audio follows what the player sees.
-    glm::vec3 listenerPosition = m_EditorCamera.GetPosition();
-    glm::vec3 listenerForward = m_EditorCamera.GetForwardDirection();
-    glm::vec3 listenerUp = m_EditorCamera.GetUpDirection();
-
-    if (runtimeScene && m_ActiveScene)
-    {
-        Entity cameraEntity = m_ActiveScene->GetPrimaryCameraEntity();
-        if (cameraEntity && cameraEntity.HasComponent<TransformComponent>())
-        {
-            const glm::mat4 world = m_ActiveScene->GetWorldSpaceTransformMatrix(cameraEntity);
-            listenerPosition = glm::vec3(world[3]);
-            const glm::vec3 forward = -glm::vec3(world[2]);
-            const glm::vec3 up = glm::vec3(world[1]);
-            if (glm::length(forward) > 0.0001f)
-                listenerForward = glm::normalize(forward);
-            if (glm::length(up) > 0.0001f)
-                listenerUp = glm::normalize(up);
-        }
-    }
-
-    Audio::AudioEngine::SetListenerPosition(listenerPosition, listenerForward, listenerUp);
+    // The editor camera is the listener while editing; a running scene puts it
+    // at its primary camera itself (Scene::OnUpdateRuntimeSimulation).
+    if (!runtimeScene)
+        Audio::AudioEngine::SetListenerPosition(m_EditorCamera.GetPosition(), m_EditorCamera.GetForwardDirection(),
+                                                m_EditorCamera.GetUpDirection());
 
     // The swapchain scope belongs to the frame graph now (§14 step 5): the
     // ImGui pass declares it Undefined→ColorAttachment→Present and the
@@ -747,6 +729,7 @@ void Editor::OnSceneStop()
 
     m_HoverdEntity = {};
     m_StepRequested = false;
+    Input::SetCursorLocked(false);
     m_ActiveScene->OnRuntimeStop();
     m_SceneState = SceneState::Edit;
 
@@ -1902,6 +1885,16 @@ void Editor::OnImGuiRender()
 
     m_ViewPortFocused = ImGui::IsWindowFocused();
     m_ViewPortHover = ImGui::IsWindowHovered();
+    // The game in Play owns the mouse only while its viewport has the focus:
+    // its mouse look reads nothing and its cursor lock lets go otherwise.
+    Input::SetGameFocus(m_SceneState == SceneState::Play && m_ViewPortFocused);
+    // A locked cursor still moves GLFW's virtual cursor, which wanders over the
+    // panels: the player firing would click a button or take the focus off the
+    // viewport. The editor ignores the mouse until the game lets it go.
+    if (m_SceneState == SceneState::Play && Input::IsCursorLocked())
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouse;
+    else
+        ImGui::GetIO().ConfigFlags &= ~ImGuiConfigFlags_NoMouse;
     Application::Get().GetImguiLayer()->SetBlockEvent(m_CommandPalette.IsOpen() ||
                                                       (!m_ViewPortFocused && !m_ViewPortHover));
 

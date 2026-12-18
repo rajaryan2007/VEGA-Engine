@@ -21,7 +21,31 @@
 namespace UHE
 {
 // Input is read through GLFW, which needs a window this harness does not have.
-// The scripting bindings check for a context first, so these only have to link.
+// The scripting bindings ask HasWindow first, so the rest only has to link.
+bool Input::HasWindow()
+{
+    return false;
+}
+std::pair<float, float> Input::GetMouseDelta()
+{
+    return {0.0f, 0.0f};
+}
+float Input::GetMouseWheelDelta()
+{
+    return 0.0f;
+}
+void Input::SetCursorLocked(bool) {}
+bool Input::IsCursorLocked()
+{
+    return false;
+}
+void Input::SetGameFocus(bool) {}
+bool Input::HasGameFocus()
+{
+    return false;
+}
+void Input::BeginFrame() {}
+void Input::AddMouseWheel(float) {}
 bool Input::IsKeyPressed(int)
 {
     return false;
@@ -129,7 +153,10 @@ float Animator::GetNormalizedTime() const
 {
     return 0.0f;
 }
-std::vector<LightData> LightSystem::ExtractLights(entt::registry&) { return {}; }
+std::vector<LightData> LightSystem::ExtractLights(entt::registry&, const std::unordered_set<entt::entity>*)
+{
+    return {};
+}
 } // namespace UHE::RD3d
 
 // ---- Audio: AudioSourceComponent voices are driven from the scene step. A

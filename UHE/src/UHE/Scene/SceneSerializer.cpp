@@ -24,7 +24,11 @@ static void SerializeEntity(YAML::Emitter& out, Entity entity)
     if (entity.HasComponent<TagComponent>())
     {
         out << YAML::Key << "TagComponent" << YAML::BeginMap;
-        out << YAML::Key << "Tag" << YAML::Value << entity.GetComponent<TagComponent>().Tag;
+        const TagComponent& tag = entity.GetComponent<TagComponent>();
+        out << YAML::Key << "Tag" << YAML::Value << tag.Tag;
+        // Only when off: the scenes saved before the flag existed re-save unchanged.
+        if (!tag.Enabled)
+            out << YAML::Key << "Enabled" << YAML::Value << false;
         out << YAML::EndMap;
     }
 
@@ -943,6 +947,8 @@ bool SceneSerializer::DeserializeUnchecked(const std::string& filepath)
             name = tagNode["Tag"].as<std::string>();
 
         Entity entity = m_Scene->CreateEntity(name);
+        if (tagNode && tagNode["Enabled"])
+            entity.GetComponent<TagComponent>().Enabled = tagNode["Enabled"].as<bool>();
         if (entityNode["Entity"])
         {
             u64 serializedID = entityNode["Entity"].as<u64>();

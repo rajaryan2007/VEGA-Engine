@@ -305,7 +305,8 @@ void Resolve(FrameState& state)
     state.Sky.CameraPosition = state.View.Position;
     if (scene == nullptr)
         return;
-    const std::vector<RD3d::LightData> lights = RD3d::LightSystem::ExtractLights(scene->GetRegistry());
+    const std::vector<RD3d::LightData> lights =
+        RD3d::LightSystem::ExtractLights(scene->GetRegistry(), &scene->GetHiddenEntities());
     for (size_t i = 0; i < lights.size(); ++i)
     {
         if (lights[i].Type_Radius_Pad.x == 0.0f)
@@ -368,12 +369,14 @@ SceneRenderer::Output SceneRenderer::AddPasses(FrameGraph& graph, const Desc& de
     // and where the camera is are resolved when the passes run.
     if (lit && settings.Shadows.Enabled && desc.SceneData != nullptr)
     {
-        const auto lights = RD3d::LightSystem::ExtractLights(desc.SceneData->GetRegistry());
+        const auto lights =
+            RD3d::LightSystem::ExtractLights(desc.SceneData->GetRegistry(), &desc.SceneData->GetHiddenEntities());
         state->Shadows = FindShadowLight(lights) >= 0;
     }
     if (lit && settings.LocalShadows.Enabled && desc.SceneData != nullptr)
     {
-        state->LocalShadows = HasLocalShadowCaster(RD3d::LightSystem::ExtractLights(desc.SceneData->GetRegistry()));
+        state->LocalShadows = HasLocalShadowCaster(
+            RD3d::LightSystem::ExtractLights(desc.SceneData->GetRegistry(), &desc.SceneData->GetHiddenEntities()));
         state->LocalTileResolution = static_cast<u32>(std::clamp(settings.LocalShadows.TileResolution, 256, 2048));
         const u32 tiles = static_cast<u32>(std::clamp(settings.LocalShadows.MaxTiles, 1, 64));
         state->LocalTilesPerRow = static_cast<u32>(std::ceil(std::sqrt(static_cast<float>(tiles))));

@@ -1,6 +1,5 @@
 #include "uhepch.h"
 #include "ScriptEngine.h"
-#include <GLFW/glfw3.h>
 #include <array>
 #include <box2d/box2d.h>
 #include <chrono>
@@ -9,6 +8,7 @@
 #include <new>
 #include <system_error>
 #include "UHE/AssetsManager/VfsSystem.h"
+#include "UHE/Audio/AudioEngine.h"
 #include "UHE/Core/Log.h"
 #include "UHE/Core/SplitMix64.h"
 #include "UHE/Core/input.h"
@@ -44,6 +44,11 @@ Vec3 ToVec3(const glm::vec3& value)
 {
     return {value.x, value.y, value.z};
 }
+
+glm::vec3 ToGlm(const Vec3& value)
+{
+    return {value.x, value.y, value.z};
+}
 } // namespace
 
 struct ScriptEngine::Impl
@@ -58,6 +63,8 @@ struct ScriptEngine::Impl
         std::string ResolvedPath; // what was actually read
         std::filesystem::file_time_type SourceTime{};
         sol::table Self;
+        /// The script's globals: where Call finds the functions it defines.
+        sol::environment Env;
         sol::protected_function OnCreate;
         sol::protected_function OnUpdate;
         sol::protected_function OnDestroy;
@@ -88,6 +95,9 @@ struct ScriptEngine::Impl
     /// destroys its entity), and sol reads the protected_function after the call.
     u32 HookDepth = 0;
     std::vector<u32> PendingRelease;
+    /// Voices PlaySound started, with the scene that started them: StopSound
+    /// reaches only these, and a scene that stops takes its loops with it.
+    std::unordered_map<Audio::SoundHandle, Scene*> Voices;
     sol::table EntityMethods;
     sol::function Traceback;
     /// @brief Read-only view of the globals every script environment falls back to.
@@ -382,15 +392,6 @@ bool ResolveEntity(ScriptEngine::Impl& impl, const sol::table& self, Scene*& sce
     return scene != nullptr && scene == impl.ActiveScene && handle != entt::null && scene->GetRegistry().valid(handle);
 }
 
-/// True when there is a window whose keys and buttons can be read.
-///
-/// Input is read from GLFW, which needs a current context: a headless run (a
-/// training server) has none, and asking GLFW about a null window is a crash.
-bool HasWindow()
-{
-    return glfwGetCurrentContext() != nullptr;
-}
-
 std::string DescribeEntity(Scene& scene, entt::entity handle)
 {
     // A hook may have destroyed its own entity by the time its error is reported.
@@ -615,6 +616,7 @@ bool LoadInstance(ScriptEngine::Impl& impl, ScriptEngine::Impl::Instance& instan
     }
 
     instance.Self = MakeEntityTable(impl, *instance.Scene_, instance.Entity);
+    instance.Env = env;
     instance.OnCreate = HookOf(impl, env, "OnCreate");
     instance.OnUpdate = HookOf(impl, env, "OnUpdate");
     instance.OnDestroy = HookOf(impl, env, "OnDestroy");
@@ -797,13 +799,42 @@ void CallContactHook(ScriptEngine::Impl& impl, Scene& scene, const Physics::Cont
         MarkErrored(impl, instance, ReportFailure(impl, DescribeEntity(scene, self) + name, result));
 }
 
+/// Starts the scripts of \p root and everything under it now, rather than on
+/// the next update: what Instantiate returns is already running.
+void StartScriptsUnder(ScriptEngine::Impl& impl, Scene& scene, Entity root)
+{
+    // Collected first: an OnCreate may add or destroy entities.
+    std::vector<entt::entity> tree;
+    std::vector<Entity> pending{root};
+    while (!pending.empty())
+    {
+        Entity entity = pending.back();
+        pending.pop_back();
+        tree.push_back(entity);
+        for (const u64 child : entity.GetComponent<RelationshipComponent>().Children)
+            if (Entity found = scene.GetEntityWithUUID(child))
+                pending.push_back(found);
+    }
+    for (const entt::entity handle : tree)
+    {
+        auto* component =
+            scene.GetRegistry().valid(handle) ? scene.GetRegistry().try_get<ScriptComponent>(handle) : nullptr;
+        if (component == nullptr || !component->Enabled || !scene.IsEntityActive(Entity{handle, &scene}))
+            continue;
+        ScriptEngine::Impl::Instance* instance = EnsureInstance(impl, scene, handle, *component);
+        if (instance != nullptr && !instance->Started && !instance->Errored)
+            StartInstance(impl, *instance);
+    }
+}
+
 void BindApi(ScriptEngine::Impl& impl)
 {
     sol::state& lua = impl.Lua;
 
     // ── math types ──────────────────────────────────────────────────────────
-    lua.new_usertype<Vec3>("Vec3", sol::no_constructor, "x", &Vec3::x, "y", &Vec3::y, "z", &Vec3::z, "Length",
-                           &Vec3::Length);
+    lua.new_usertype<Vec3>("Vec3", sol::call_constructor,
+                           sol::factories([](float x, float y, float z) { return Vec3{x, y, z}; }), "x", &Vec3::x, "y",
+                           &Vec3::y, "z", &Vec3::z, "Length", &Vec3::Length);
 
     // ── logging ─────────────────────────────────────────────────────────────
     sol::table log = lua.create_named_table("Log");
@@ -813,19 +844,37 @@ void BindApi(ScriptEngine::Impl& impl)
 
     // ── input ───────────────────────────────────────────────────────────────
     sol::table input = lua.create_named_table("Input");
-    input.set_function("IsKeyPressed", [](int key) { return HasWindow() && Input::IsKeyPressed(key); });
+    input.set_function("IsKeyPressed", [](int key) { return Input::HasWindow() && Input::IsKeyPressed(key); });
     input.set_function("IsMouseButtonPressed",
-                       [](int button) { return HasWindow() && Input::IsMouseButtonPressed(button); });
+                       [](int button) { return Input::HasWindow() && Input::IsMouseButtonPressed(button); });
     input.set_function("GetMousePosition",
                        []
                        {
-                           if (!HasWindow())
+                           if (!Input::HasWindow())
                            {
                                return Vec3{};
                            }
                            const auto [x, y] = Input::GetMousePosition();
                            return Vec3{x, y, 0.0f};
                        });
+    // Mouse look. Without a window, or while the game does not have the mouse
+    // (the editor's viewport is not focused), the deltas are zero.
+    input.set_function("GetMouseDelta",
+                       []() -> std::tuple<float, float>
+                       {
+                           if (!Input::HasWindow())
+                               return {0.0f, 0.0f};
+                           const auto [x, y] = Input::GetMouseDelta();
+                           return {x, y};
+                       });
+    input.set_function("GetMouseWheel", [] { return Input::HasWindow() ? Input::GetMouseWheelDelta() : 0.0f; });
+    input.set_function("SetCursorLocked",
+                       [](bool locked)
+                       {
+                           if (Input::HasWindow())
+                               Input::SetCursorLocked(locked);
+                       });
+    input.set_function("IsCursorLocked", [] { return Input::HasWindow() && Input::IsCursorLocked(); });
 
     // ── scene ───────────────────────────────────────────────────────────────
     lua.set_function("Spawn",
@@ -838,6 +887,91 @@ void BindApi(ScriptEngine::Impl& impl)
                          return sol::make_object(
                              impl.Lua.lua_state(),
                              MakeEntityTable(impl, *impl.ActiveScene, impl.ActiveScene->CreateEntity(name)));
+                     });
+
+    // A copy of an entity kept in the scene as a template, usually hidden:
+    // the copy is a shown root entity with the template's components and
+    // children, bodies built and scripts started before this returns.
+    lua.set_function(
+        "Instantiate",
+        [&impl](sol::table source, sol::optional<Vec3> position, sol::optional<Vec3> rotation) -> sol::object
+        {
+            Scene* scene = nullptr;
+            entt::entity handle = entt::null;
+            if (!ResolveEntity(impl, source, scene, handle))
+                return sol::nil;
+            auto [at, turn] = scene->GetWorldPose(Entity{handle, scene});
+            if (position)
+                at = ToGlm(*position);
+            if (rotation)
+                turn = glm::quat(ToGlm(*rotation));
+            Entity copy = scene->DuplicateEntity(Entity{handle, scene}, at, turn);
+            scene->SetEntityEnabled(copy, true);
+            StartScriptsUnder(impl, *scene, copy);
+            return sol::make_object(impl.Lua.lua_state(), MakeEntityTable(impl, *scene, copy));
+        });
+
+    // ── audio ───────────────────────────────────────────────────────────────
+    // One-shot or looping voices; nil and no-ops without an audio device.
+    lua.set_function("PlaySound",
+                     [&impl](const std::string& path, sol::optional<sol::table> options) -> sol::object
+                     {
+                         if (impl.ActiveScene == nullptr)
+                             return sol::nil;
+                         Audio::SoundOptions sound;
+                         if (options)
+                         {
+                             sound.Volume = options->get_or("volume", sound.Volume);
+                             sound.Pitch = options->get_or("pitch", sound.Pitch);
+                             sound.Loop = options->get_or("loop", sound.Loop);
+                             if (const sol::optional<Vec3> position = options->get<sol::optional<Vec3>>("position"))
+                             {
+                                 sound.Spatial = true;
+                                 sound.Position = ToGlm(*position);
+                             }
+                         }
+                         const Audio::SoundHandle handle = Audio::AudioEngine::Play(path, sound);
+                         if (handle == Audio::kInvalidSound)
+                             return sol::nil;
+                         std::erase_if(impl.Voices,
+                                       [](const auto& voice) { return !Audio::AudioEngine::IsValid(voice.first); });
+                         impl.Voices.emplace(handle, impl.ActiveScene);
+                         return sol::make_object(impl.Lua.lua_state(), handle);
+                     });
+    lua.set_function("StopSound",
+                     [&impl](sol::optional<Audio::SoundHandle> handle)
+                     {
+                         const auto it = handle ? impl.Voices.find(*handle) : impl.Voices.end();
+                         if (it == impl.Voices.end())
+                             return;
+                         Audio::AudioEngine::Stop(it->first);
+                         impl.Voices.erase(it);
+                     });
+
+    // A ray through the world from any point: distance, the entity hit, the
+    // world point and the surface normal, or nil when nothing is in range.
+    lua.set_function("RaycastWorld",
+                     [&impl](Vec3 origin, Vec3 direction, float maxRange, sol::optional<sol::table> ignore,
+                             sol::this_state state) -> std::tuple<sol::object, sol::object, sol::object, sol::object>
+                     {
+                         Scene* scene = impl.ActiveScene;
+                         if (scene == nullptr)
+                             return {sol::nil, sol::nil, sol::nil, sol::nil};
+                         u32 ignored = ~0u;
+                         Scene* ignoreScene = nullptr;
+                         entt::entity ignoreHandle = entt::null;
+                         if (ignore && ResolveEntity(impl, *ignore, ignoreScene, ignoreHandle))
+                             ignored = static_cast<u32>(ignoreHandle);
+                         const auto hit = Physics::CastRay(*scene, ToGlm(origin), ToGlm(direction), maxRange, ignored);
+                         if (!hit)
+                             return {sol::nil, sol::nil, sol::nil, sol::nil};
+                         const auto hitEntity = static_cast<entt::entity>(hit->Entity);
+                         sol::object other = scene->GetRegistry().valid(hitEntity)
+                                                 ? sol::make_object(state, MakeEntityTable(impl, *scene, hitEntity))
+                                                 : sol::object(sol::nil);
+                         return {sol::make_object(state, hit->Distance), other,
+                                 sol::make_object(state, ToVec3(hit->Point)),
+                                 sol::make_object(state, ToVec3(hit->Normal))};
                      });
 
     // ── entity methods, shared by every instance table ──────────────────────
@@ -1527,6 +1661,162 @@ void BindApi(ScriptEngine::Impl& impl)
                              anim.IsPlaying = true;
                          });
 
+    // ── calling another entity's script ─────────────────────────────────────
+    // `other:Call("TakeDamage", 10)` runs TakeDamage(otherSelf, 10) from the
+    // other script's own globals, protected like a hook: a failure disables
+    // that script, not the caller, and returns nothing. So does a function
+    // that is not there, or a script that is not running.
+    methods.set_function(
+        "Call",
+        [&impl](sol::table other, const std::string& name, sol::variadic_args args) -> sol::variadic_results
+        {
+            sol::variadic_results results;
+            Scene* scene = nullptr;
+            entt::entity handle = entt::null;
+            if (!ResolveEntity(impl, other, scene, handle))
+                return results;
+            const auto* component = scene->GetRegistry().try_get<ScriptComponent>(handle);
+            if (component == nullptr || !component->Enabled)
+                return results;
+            const auto it = impl.Instances.find(component->RuntimeIndex);
+            if (it == impl.Instances.end())
+                return results;
+            ScriptEngine::Impl::Instance& instance = it->second;
+            if (instance.Dead || instance.Errored || !instance.Started || instance.Scene_ != scene)
+                return results;
+            // Raw: only what the script itself defines, not the shared globals behind it.
+            const sol::object target = instance.Env.raw_get<sol::object>(name);
+            if (!target.is<sol::function>())
+                return results;
+            sol::protected_function function = target.as<sol::protected_function>();
+            if (impl.Traceback.valid())
+                function.set_error_handler(impl.Traceback);
+
+            // The callee may destroy its entity, or ours: the scope keeps both
+            // instances allocated until the outermost call returns.
+            HookScope scope(impl);
+            sol::protected_function_result result = function(instance.Self, args);
+            if (!result.valid())
+            {
+                MarkErrored(impl, instance, ReportFailure(impl, DescribeEntity(*scene, handle) + " " + name, result));
+                return results;
+            }
+            results.reserve(static_cast<size_t>(result.return_count()));
+            for (int i = 0; i < result.return_count(); ++i)
+                results.push_back(result.get<sol::object>(i));
+            return results;
+        });
+
+    // ── visibility ──────────────────────────────────────────────────────────
+    // Hides the entity and its children: not drawn or lit, bodies out of the
+    // world, scripts paused (Scene::SetEntityEnabled).
+    methods.set_function("SetEnabled",
+                         [&impl](sol::table self, bool enabled)
+                         {
+                             Scene* scene = nullptr;
+                             entt::entity handle = entt::null;
+                             if (ResolveEntity(impl, self, scene, handle))
+                                 scene->SetEntityEnabled(Entity{handle, scene}, enabled);
+                         });
+    methods.set_function("IsEnabled",
+                         [withEntity](sol::table self)
+                         {
+                             bool enabled = false;
+                             withEntity(self,
+                                        [&](Entity entity) { enabled = entity.GetComponent<TagComponent>().Enabled; });
+                             return enabled;
+                         });
+
+    // ── lights and camera ───────────────────────────────────────────────────
+    // A point, spot, directional or area light on the entity, whichever it has.
+    const auto withLight = [withEntity](sol::table self, auto&& action)
+    {
+        withEntity(self,
+                   [&](Entity entity)
+                   {
+                       if (auto* point = entity.TryGetComponent<PointLightComponent>())
+                           action(point->Color, point->Intensity);
+                       else if (auto* spot = entity.TryGetComponent<SpotLightComponent>())
+                           action(spot->Color, spot->Intensity);
+                       else if (auto* directional = entity.TryGetComponent<DirectionalLightComponent>())
+                           action(directional->Color, directional->Intensity);
+                       else if (auto* area = entity.TryGetComponent<AreaLightComponent>())
+                           action(area->Color, area->Intensity);
+                   });
+    };
+    methods.set_function("SetLightIntensity", [withLight](sol::table self, float intensity)
+                         { withLight(self, [&](glm::vec3&, float& value) { value = std::max(intensity, 0.0f); }); });
+    methods.set_function("GetLightIntensity",
+                         [withLight](sol::table self) -> sol::optional<float>
+                         {
+                             sol::optional<float> out;
+                             withLight(self, [&](glm::vec3&, float& value) { out = value; });
+                             return out;
+                         });
+    methods.set_function("SetLightColor", [withLight](sol::table self, float r, float g, float b)
+                         { withLight(self, [&](glm::vec3& color, float&) { color = {r, g, b}; }); });
+    // Degrees, as the inspector shows it; clamped to what a projection can take.
+    methods.set_function("SetFieldOfView",
+                         [withEntity](sol::table self, float degrees)
+                         {
+                             withEntity(self,
+                                        [&](Entity entity)
+                                        {
+                                            if (auto* camera = entity.TryGetComponent<CameraComponent>())
+                                                camera->Camera.SetPerspectiveFOV(
+                                                    glm::radians(std::clamp(degrees, 1.0f, 179.0f)));
+                                        });
+                         });
+    methods.set_function("GetFieldOfView",
+                         [withEntity](sol::table self) -> sol::optional<float>
+                         {
+                             sol::optional<float> out;
+                             withEntity(self,
+                                        [&](Entity entity)
+                                        {
+                                            if (const auto* camera = entity.TryGetComponent<CameraComponent>())
+                                                out = glm::degrees(camera->Camera.GetProjectionFOV());
+                                        });
+                             return out;
+                         });
+
+    // ── the entity's own audio source ───────────────────────────────────────
+    // Played and stopped by the next frame's audio update, like the inspector's buttons.
+    methods.set_function("PlayAudio",
+                         [withEntity](sol::table self)
+                         {
+                             withEntity(self,
+                                        [](Entity entity)
+                                        {
+                                            if (auto* audio = entity.TryGetComponent<AudioSourceComponent>())
+                                                audio->PlayRequested = true;
+                                        });
+                         });
+    methods.set_function("StopAudio",
+                         [withEntity](sol::table self)
+                         {
+                             withEntity(self,
+                                        [](Entity entity)
+                                        {
+                                            if (auto* audio = entity.TryGetComponent<AudioSourceComponent>())
+                                                audio->StopRequested = true;
+                                        });
+                         });
+
+    // ── world-space axes, through the parents: a gun under the camera aims where it looks ──
+    const auto worldAxis = [&impl](sol::table self, int column, float sign) -> sol::object
+    {
+        Scene* scene = nullptr;
+        entt::entity handle = entt::null;
+        if (!ResolveEntity(impl, self, scene, handle))
+            return sol::nil;
+        const glm::mat4 world = scene->GetWorldSpaceTransformMatrix(Entity{handle, scene});
+        return sol::make_object(self.lua_state(), ToVec3(glm::normalize(sign * glm::vec3(world[column]))));
+    };
+    methods.set_function("GetForward", [worldAxis](sol::table self) { return worldAxis(self, 2, -1.0f); });
+    methods.set_function("GetRight", [worldAxis](sol::table self) { return worldAxis(self, 0, 1.0f); });
+    methods.set_function("GetUp", [worldAxis](sol::table self) { return worldAxis(self, 1, 1.0f); });
+
     impl.EntityMethods = methods;
 
     lua.set_function("Find",
@@ -1658,6 +1948,12 @@ void ScriptEngine::Shutdown()
     }
     m_Impl->Instances.clear();
     m_Impl->PendingRelease.clear();
+    for (const auto& [voice, scene] : m_Impl->Voices)
+    {
+        (void)scene;
+        Audio::AudioEngine::Stop(voice);
+    }
+    m_Impl->Voices.clear();
     m_Impl->EntityMethods = sol::table();
     m_Impl->Traceback = sol::function();
     m_Impl->SharedGlobals = sol::table();
@@ -1766,7 +2062,8 @@ void ScriptEngine::OnSceneStart(Scene& scene)
     {
         ScriptComponent& component = view.get<ScriptComponent>(handle);
         Impl::Instance* instance = EnsureInstance(*m_Impl, scene, handle, component);
-        if (instance != nullptr && !instance->Started && !instance->Errored)
+        if (instance != nullptr && !instance->Started && !instance->Errored &&
+            scene.IsEntityActive(Entity{handle, &scene}))
         {
             StartInstance(*m_Impl, *instance);
         }
@@ -1801,7 +2098,9 @@ void ScriptEngine::Update(Scene& scene, Timestep ts)
 
         ScriptComponent& component = scene.GetRegistry().get<ScriptComponent>(handle);
         Impl::Instance* instance = EnsureInstance(*m_Impl, scene, handle, component);
-        if (instance == nullptr || instance->Dead || instance->Errored || !component.Enabled)
+        // A hidden entity's script waits, unstarted or paused, until it is shown.
+        if (instance == nullptr || instance->Dead || instance->Errored || !component.Enabled ||
+            !scene.IsEntityActive(Entity{handle, &scene}))
         {
             continue;
         }
@@ -1914,6 +2213,16 @@ void ScriptEngine::OnSceneStop(Scene& scene)
     {
         ReleaseInstance(*m_Impl, id);
     }
+
+    // A loop a script started would otherwise play on after Play stops.
+    std::erase_if(m_Impl->Voices,
+                  [&scene](const auto& voice)
+                  {
+                      if (voice.second != &scene)
+                          return false;
+                      Audio::AudioEngine::Stop(voice.first);
+                      return true;
+                  });
 
     if (m_Impl->ActiveScene == &scene)
     {

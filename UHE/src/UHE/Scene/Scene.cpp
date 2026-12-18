@@ -54,6 +54,18 @@ std::unordered_set<u64>& LiveScenes()
     return live;
 }
 u64 g_NextSceneId = 1;
+
+/// Takes a body out of the world and frees it; \p id becomes Jolt's "no body".
+void DestroyBody(JPH::BodyInterface& bodies, u32& id)
+{
+    if (id == 0xFFFFFFFF)
+        return;
+    const JPH::BodyID body(id);
+    if (bodies.IsAdded(body))
+        bodies.RemoveBody(body);
+    bodies.DestroyBody(body);
+    id = 0xFFFFFFFF;
+}
 } // namespace
 
 bool Scene::IsAlive(u64 instanceId)
@@ -131,6 +143,247 @@ void Scene::DestroyScriptInstances()
         });
 }
 
+void Scene::CopyComponents(const entt::registry& srcRegistry, entt::entity srcEntity, Entity newEntity)
+{
+    newEntity.GetComponent<TagComponent>().Enabled = srcRegistry.get<TagComponent>(srcEntity).Enabled;
+
+    // Copy TransformComponent
+    if (srcRegistry.all_of<TransformComponent>(srcEntity))
+    {
+        auto& src = srcRegistry.get<TransformComponent>(srcEntity);
+        auto& dst = newEntity.GetComponent<TransformComponent>();
+        dst.Translation = src.Translation;
+        dst.Rotation = src.Rotation;
+        dst.Scale = src.Scale;
+    }
+
+    // Copy CameraComponent
+    if (srcRegistry.all_of<CameraComponent>(srcEntity))
+    {
+        auto& src = srcRegistry.get<CameraComponent>(srcEntity);
+        auto& dst = newEntity.AddComponent<CameraComponent>();
+        dst.Camera = src.Camera;
+        dst.Primary = src.Primary;
+        dst.FixedAspectRatio = src.FixedAspectRatio;
+    }
+
+    // Copy SpriteRendererComponent
+    if (srcRegistry.all_of<SpriteRendererComponent>(srcEntity))
+    {
+        auto& src = srcRegistry.get<SpriteRendererComponent>(srcEntity);
+        auto& dst = newEntity.AddComponent<SpriteRendererComponent>();
+        dst.Color = src.Color;
+        dst.TexturePath = src.TexturePath;
+        dst.Texture = src.Texture;
+        dst.TilingFactor = src.TilingFactor;
+        dst.UseSubTexture = src.UseSubTexture;
+        dst.SubTextureCoords = src.SubTextureCoords;
+        dst.SubTextureCellSize = src.SubTextureCellSize;
+        dst.SubTextureSpriteSize = src.SubTextureSpriteSize;
+    }
+
+    // Copy TextComponent
+    if (srcRegistry.all_of<TextComponent>(srcEntity))
+    {
+        auto& src = srcRegistry.get<TextComponent>(srcEntity);
+        auto& dst = newEntity.AddComponent<TextComponent>();
+        dst.TextString = src.TextString;
+        dst.FontAsset = src.FontAsset;
+        dst.Color = src.Color;
+        dst.Kerning = src.Kerning;
+        dst.LineSpacing = src.LineSpacing;
+    }
+
+    // Copy SpriteAnimationComponent
+    if (srcRegistry.all_of<SpriteAnimationComponent>(srcEntity))
+    {
+        auto& src = srcRegistry.get<SpriteAnimationComponent>(srcEntity);
+        auto& dst = newEntity.AddComponent<SpriteAnimationComponent>();
+        dst.SpriteSheetPath = src.SpriteSheetPath;
+        dst.Animation = src.Animation;
+        dst.Color = src.Color;
+    }
+
+    // Copy NativeScriptComponent
+    if (srcRegistry.all_of<NativeScriptComponent>(srcEntity))
+    {
+        auto& src = srcRegistry.get<NativeScriptComponent>(srcEntity);
+        auto& dst = newEntity.AddComponent<NativeScriptComponent>();
+        dst.InstantiateScript = src.InstantiateScript;
+        dst.DestroyScript = src.DestroyScript;
+    }
+
+    // Copy ScriptComponent. RuntimeIndex is deliberately not copied: the copy
+    // gets its own instance the first time it is updated.
+    if (srcRegistry.all_of<ScriptComponent>(srcEntity))
+    {
+        auto& src = srcRegistry.get<ScriptComponent>(srcEntity);
+        auto& dst = newEntity.AddComponent<ScriptComponent>();
+        dst.ScriptPath = src.ScriptPath;
+        dst.Enabled = src.Enabled;
+        dst.RuntimeIndex = 0xFFFFFFFFu;
+    }
+
+    // Copy AudioSourceComponent. Runtime handles are deliberately not copied:
+    // the simulation owns its own voices.
+    if (srcRegistry.all_of<AudioSourceComponent>(srcEntity))
+    {
+        auto& src = srcRegistry.get<AudioSourceComponent>(srcEntity);
+        newEntity.AddComponent<AudioSourceComponent>() = src;
+    }
+
+    // Copy RigidBody2DComponent
+    if (srcRegistry.all_of<RigidBody2DComponent>(srcEntity))
+    {
+        auto& src = srcRegistry.get<RigidBody2DComponent>(srcEntity);
+        auto& dst = newEntity.AddComponent<RigidBody2DComponent>();
+        dst.Type = src.Type;
+        dst.FixedRotation = src.FixedRotation;
+    }
+
+    // Copy BoxColliderComponent
+    if (srcRegistry.all_of<BoxColliderComponent>(srcEntity))
+    {
+        auto& src = srcRegistry.get<BoxColliderComponent>(srcEntity);
+        auto& dst = newEntity.AddComponent<BoxColliderComponent>();
+        dst.Offset = src.Offset;
+        dst.Size = src.Size;
+        dst.Density = src.Density;
+        dst.Friction = src.Friction;
+        dst.Restitution = src.Restitution;
+        dst.RestitutionThreshold = src.RestitutionThreshold;
+    }
+    // Copy Model3DComponent
+    if (srcRegistry.all_of<Model3DComponent>(srcEntity))
+    {
+        auto& src = srcRegistry.get<Model3DComponent>(srcEntity);
+        auto& dst = newEntity.AddComponent<Model3DComponent>();
+        dst.ModelPath = src.ModelPath;
+        dst.IsLoaded = src.IsLoaded;
+        dst.ModelData = src.ModelData;
+    }
+
+    // Issue #17: Copy ModelNodeComponent
+    if (srcRegistry.all_of<ModelNodeComponent>(srcEntity))
+    {
+        auto& src = srcRegistry.get<ModelNodeComponent>(srcEntity);
+        auto& dst = newEntity.AddComponent<ModelNodeComponent>();
+        dst.ModelEntity = src.ModelEntity;
+        dst.NodeIndex = src.NodeIndex;
+        dst.NodeName = src.NodeName;
+        dst.HasChildrenNodes = src.HasChildrenNodes;
+    }
+
+    // Copy AnimatorComponent
+    if (srcRegistry.all_of<AnimatorComponent>(srcEntity))
+    {
+        auto& src = srcRegistry.get<AnimatorComponent>(srcEntity);
+        auto& dst = newEntity.AddComponent<AnimatorComponent>();
+        dst.CurrentAnimationName = src.CurrentAnimationName;
+        dst.PlaybackSpeed = src.PlaybackSpeed;
+        dst.IsPlaying = src.IsPlaying;
+        // Playback and blending controls
+        dst.LoopMode = src.LoopMode;
+        dst.Reverse = src.Reverse;
+        dst.RootMotion = src.RootMotion;
+        dst.CrossFadeDuration = src.CrossFadeDuration;
+        dst.SkinIndex = src.SkinIndex;
+        // The authored graph is copied; its compiled runtime is rebuilt by
+        // the first update of the new scene.
+        dst.Graph = src.Graph;
+        // A copy of the source's player, not the same one: a run advances
+        // it, and the source must start the next run where it was.
+        dst.Animator = src.Animator ? CreateRef<RD3d::Animator>(*src.Animator) : nullptr;
+    }
+
+    // Copy DirectionalLightComponent
+    if (srcRegistry.all_of<DirectionalLightComponent>(srcEntity))
+    {
+        auto& src = srcRegistry.get<DirectionalLightComponent>(srcEntity);
+        newEntity.AddComponent<DirectionalLightComponent>() = src;
+    }
+
+    if (srcRegistry.all_of<FoliageComponent>(srcEntity))
+        newEntity.AddComponent<FoliageComponent>() = srcRegistry.get<FoliageComponent>(srcEntity);
+    if (srcRegistry.all_of<WindComponent>(srcEntity))
+        newEntity.AddComponent<WindComponent>() = srcRegistry.get<WindComponent>(srcEntity);
+    if (srcRegistry.all_of<AreaLightComponent>(srcEntity))
+        newEntity.AddComponent<AreaLightComponent>() = srcRegistry.get<AreaLightComponent>(srcEntity);
+    if (srcRegistry.all_of<WaterComponent>(srcEntity))
+        newEntity.AddComponent<WaterComponent>() = srcRegistry.get<WaterComponent>(srcEntity);
+    // The built mesh and heights are shared, not rebuilt: they are immutable once built.
+    if (srcRegistry.all_of<TerrainComponent>(srcEntity))
+        newEntity.AddComponent<TerrainComponent>() = srcRegistry.get<TerrainComponent>(srcEntity);
+    if (srcRegistry.all_of<SequencerComponent>(srcEntity))
+        newEntity.AddComponent<SequencerComponent>() = srcRegistry.get<SequencerComponent>(srcEntity);
+    if (srcRegistry.all_of<Joint3DComponent>(srcEntity))
+    {
+        Joint3DComponent& joint = newEntity.AddComponent<Joint3DComponent>();
+        joint = srcRegistry.get<Joint3DComponent>(srcEntity);
+        joint.RuntimeConstraint = nullptr; // the copy builds its own in Play
+    }
+    if (srcRegistry.all_of<UIRectComponent>(srcEntity))
+        newEntity.AddComponent<UIRectComponent>() = srcRegistry.get<UIRectComponent>(srcEntity);
+    if (srcRegistry.all_of<UIImageComponent>(srcEntity))
+        newEntity.AddComponent<UIImageComponent>() = srcRegistry.get<UIImageComponent>(srcEntity);
+    if (srcRegistry.all_of<UITextComponent>(srcEntity))
+        newEntity.AddComponent<UITextComponent>() = srcRegistry.get<UITextComponent>(srcEntity);
+    if (srcRegistry.all_of<UIButtonComponent>(srcEntity))
+        newEntity.AddComponent<UIButtonComponent>() = srcRegistry.get<UIButtonComponent>(srcEntity);
+    if (srcRegistry.all_of<UIProgressBarComponent>(srcEntity))
+        newEntity.AddComponent<UIProgressBarComponent>() = srcRegistry.get<UIProgressBarComponent>(srcEntity);
+
+    // Copy PointLightComponent
+    if (srcRegistry.all_of<PointLightComponent>(srcEntity))
+    {
+        auto& src = srcRegistry.get<PointLightComponent>(srcEntity);
+        auto& dst = newEntity.AddComponent<PointLightComponent>();
+        dst.Color = src.Color;
+        dst.Intensity = src.Intensity;
+        dst.Radius = src.Radius;
+    }
+
+    // Copy SpotLightComponent
+    if (srcRegistry.all_of<SpotLightComponent>(srcEntity))
+    {
+        auto& src = srcRegistry.get<SpotLightComponent>(srcEntity);
+        auto& dst = newEntity.AddComponent<SpotLightComponent>();
+        dst.Color = src.Color;
+        dst.Intensity = src.Intensity;
+        dst.Radius = src.Radius;
+        dst.InnerConeAngle = src.InnerConeAngle;
+        dst.OuterConeAngle = src.OuterConeAngle;
+    }
+
+    // Copy RigidBody3DComponent
+    if (srcRegistry.all_of<RigidBody3DComponent>(srcEntity))
+    {
+        auto& src = srcRegistry.get<RigidBody3DComponent>(srcEntity);
+        auto& dst = newEntity.AddComponent<RigidBody3DComponent>();
+        dst.Type = src.Type;
+        dst.Mass = src.Mass;
+        dst.LinearDamping = src.LinearDamping;
+        dst.AngularDamping = src.AngularDamping;
+        for (int i = 0; i < 6; i++)
+            dst.AllowedDOFs[i] = src.AllowedDOFs[i];
+        dst.IsSensor = src.IsSensor;
+        dst.CenterOfMassOffset = src.CenterOfMassOffset;
+        dst.OverrideInertia = src.OverrideInertia;
+        dst.Inertia = src.Inertia;
+    }
+
+    if (srcRegistry.all_of<BoxCollider3DComponent>(srcEntity))
+        newEntity.AddComponent<BoxCollider3DComponent>() = srcRegistry.get<BoxCollider3DComponent>(srcEntity);
+    if (srcRegistry.all_of<SphereCollider3DComponent>(srcEntity))
+        newEntity.AddComponent<SphereCollider3DComponent>() = srcRegistry.get<SphereCollider3DComponent>(srcEntity);
+    if (srcRegistry.all_of<CapsuleCollider3DComponent>(srcEntity))
+        newEntity.AddComponent<CapsuleCollider3DComponent>() = srcRegistry.get<CapsuleCollider3DComponent>(srcEntity);
+    if (srcRegistry.all_of<CylinderCollider3DComponent>(srcEntity))
+        newEntity.AddComponent<CylinderCollider3DComponent>() = srcRegistry.get<CylinderCollider3DComponent>(srcEntity);
+    if (srcRegistry.all_of<MeshCollider3DComponent>(srcEntity))
+        newEntity.AddComponent<MeshCollider3DComponent>() = srcRegistry.get<MeshCollider3DComponent>(srcEntity);
+}
+
 Ref<Scene> Scene::Copy(Ref<Scene> other)
 {
     Ref<Scene> newScene = CreateRef<Scene>();
@@ -166,243 +419,7 @@ Ref<Scene> Scene::Copy(Ref<Scene> other)
         if (srcRegistry.all_of<RelationshipComponent>(srcEntity))
             newEntity.GetComponent<RelationshipComponent>() = srcRegistry.get<RelationshipComponent>(srcEntity);
 
-        // Copy TransformComponent
-        if (srcRegistry.all_of<TransformComponent>(srcEntity))
-        {
-            auto& src = srcRegistry.get<TransformComponent>(srcEntity);
-            auto& dst = newEntity.GetComponent<TransformComponent>();
-            dst.Translation = src.Translation;
-            dst.Rotation = src.Rotation;
-            dst.Scale = src.Scale;
-        }
-
-        // Copy CameraComponent
-        if (srcRegistry.all_of<CameraComponent>(srcEntity))
-        {
-            auto& src = srcRegistry.get<CameraComponent>(srcEntity);
-            auto& dst = newEntity.AddComponent<CameraComponent>();
-            dst.Camera = src.Camera;
-            dst.Primary = src.Primary;
-            dst.FixedAspectRatio = src.FixedAspectRatio;
-        }
-
-        // Copy SpriteRendererComponent
-        if (srcRegistry.all_of<SpriteRendererComponent>(srcEntity))
-        {
-            auto& src = srcRegistry.get<SpriteRendererComponent>(srcEntity);
-            auto& dst = newEntity.AddComponent<SpriteRendererComponent>();
-            dst.Color = src.Color;
-            dst.TexturePath = src.TexturePath;
-            dst.Texture = src.Texture;
-            dst.TilingFactor = src.TilingFactor;
-            dst.UseSubTexture = src.UseSubTexture;
-            dst.SubTextureCoords = src.SubTextureCoords;
-            dst.SubTextureCellSize = src.SubTextureCellSize;
-            dst.SubTextureSpriteSize = src.SubTextureSpriteSize;
-        }
-
-        // Copy TextComponent
-        if (srcRegistry.all_of<TextComponent>(srcEntity))
-        {
-            auto& src = srcRegistry.get<TextComponent>(srcEntity);
-            auto& dst = newEntity.AddComponent<TextComponent>();
-            dst.TextString = src.TextString;
-            dst.FontAsset = src.FontAsset;
-            dst.Color = src.Color;
-            dst.Kerning = src.Kerning;
-            dst.LineSpacing = src.LineSpacing;
-        }
-
-
-        // Copy SpriteAnimationComponent
-        if (srcRegistry.all_of<SpriteAnimationComponent>(srcEntity))
-        {
-            auto& src = srcRegistry.get<SpriteAnimationComponent>(srcEntity);
-            auto& dst = newEntity.AddComponent<SpriteAnimationComponent>();
-            dst.SpriteSheetPath = src.SpriteSheetPath;
-            dst.Animation = src.Animation;
-            dst.Color = src.Color;
-        }
-
-        // Copy NativeScriptComponent
-        if (srcRegistry.all_of<NativeScriptComponent>(srcEntity))
-        {
-            auto& src = srcRegistry.get<NativeScriptComponent>(srcEntity);
-            auto& dst = newEntity.AddComponent<NativeScriptComponent>();
-            dst.InstantiateScript = src.InstantiateScript;
-            dst.DestroyScript = src.DestroyScript;
-        }
-
-        // Copy ScriptComponent. RuntimeIndex is deliberately not copied: the copy
-        // gets its own instance the first time it is updated.
-        if (srcRegistry.all_of<ScriptComponent>(srcEntity))
-        {
-            auto& src = srcRegistry.get<ScriptComponent>(srcEntity);
-            auto& dst = newEntity.AddComponent<ScriptComponent>();
-            dst.ScriptPath = src.ScriptPath;
-            dst.Enabled = src.Enabled;
-            dst.RuntimeIndex = 0xFFFFFFFFu;
-        }
-
-        // Copy AudioSourceComponent. Runtime handles are deliberately not copied:
-        // the simulation owns its own voices.
-        if (srcRegistry.all_of<AudioSourceComponent>(srcEntity))
-        {
-            auto& src = srcRegistry.get<AudioSourceComponent>(srcEntity);
-            newEntity.AddComponent<AudioSourceComponent>() = src;
-        }
-
-        // Copy RigidBody2DComponent
-        if (srcRegistry.all_of<RigidBody2DComponent>(srcEntity))
-        {
-            auto& src = srcRegistry.get<RigidBody2DComponent>(srcEntity);
-            auto& dst = newEntity.AddComponent<RigidBody2DComponent>();
-            dst.Type = src.Type;
-            dst.FixedRotation = src.FixedRotation;
-        }
-
-        // Copy BoxColliderComponent
-        if (srcRegistry.all_of<BoxColliderComponent>(srcEntity))
-        {
-            auto& src = srcRegistry.get<BoxColliderComponent>(srcEntity);
-            auto& dst = newEntity.AddComponent<BoxColliderComponent>();
-            dst.Offset = src.Offset;
-            dst.Size = src.Size;
-            dst.Density = src.Density;
-            dst.Friction = src.Friction;
-            dst.Restitution = src.Restitution;
-            dst.RestitutionThreshold = src.RestitutionThreshold;
-        }
-        // Copy Model3DComponent
-        if (srcRegistry.all_of<Model3DComponent>(srcEntity))
-        {
-            auto& src = srcRegistry.get<Model3DComponent>(srcEntity);
-            auto& dst = newEntity.AddComponent<Model3DComponent>();
-            dst.ModelPath = src.ModelPath;
-            dst.IsLoaded = src.IsLoaded;
-            dst.ModelData = src.ModelData;
-        }
-
-        // Issue #17: Copy ModelNodeComponent
-        if (srcRegistry.all_of<ModelNodeComponent>(srcEntity))
-        {
-            auto& src = srcRegistry.get<ModelNodeComponent>(srcEntity);
-            auto& dst = newEntity.AddComponent<ModelNodeComponent>();
-            dst.ModelEntity = src.ModelEntity;
-            dst.NodeIndex = src.NodeIndex;
-            dst.NodeName = src.NodeName;
-            dst.HasChildrenNodes = src.HasChildrenNodes;
-        }
-
-        // Copy AnimatorComponent
-        if (srcRegistry.all_of<AnimatorComponent>(srcEntity))
-        {
-            auto& src = srcRegistry.get<AnimatorComponent>(srcEntity);
-            auto& dst = newEntity.AddComponent<AnimatorComponent>();
-            dst.CurrentAnimationName = src.CurrentAnimationName;
-            dst.PlaybackSpeed = src.PlaybackSpeed;
-            dst.IsPlaying = src.IsPlaying;
-            // Playback and blending controls
-            dst.LoopMode = src.LoopMode;
-            dst.Reverse = src.Reverse;
-            dst.RootMotion = src.RootMotion;
-            dst.CrossFadeDuration = src.CrossFadeDuration;
-            dst.SkinIndex = src.SkinIndex;
-            // The authored graph is copied; its compiled runtime is rebuilt by
-            // the first update of the new scene.
-            dst.Graph = src.Graph;
-            // A copy of the source's player, not the same one: a run advances
-            // it, and the source must start the next run where it was.
-            dst.Animator = src.Animator ? CreateRef<RD3d::Animator>(*src.Animator) : nullptr;
-        }
-
-        // Copy DirectionalLightComponent
-        if (srcRegistry.all_of<DirectionalLightComponent>(srcEntity))
-        {
-            auto& src = srcRegistry.get<DirectionalLightComponent>(srcEntity);
-            newEntity.AddComponent<DirectionalLightComponent>() = src;
-        }
-
-        if (srcRegistry.all_of<FoliageComponent>(srcEntity))
-            newEntity.AddComponent<FoliageComponent>() = srcRegistry.get<FoliageComponent>(srcEntity);
-        if (srcRegistry.all_of<WindComponent>(srcEntity))
-            newEntity.AddComponent<WindComponent>() = srcRegistry.get<WindComponent>(srcEntity);
-        if (srcRegistry.all_of<AreaLightComponent>(srcEntity))
-            newEntity.AddComponent<AreaLightComponent>() = srcRegistry.get<AreaLightComponent>(srcEntity);
-        if (srcRegistry.all_of<WaterComponent>(srcEntity))
-            newEntity.AddComponent<WaterComponent>() = srcRegistry.get<WaterComponent>(srcEntity);
-        // The built mesh and heights are shared, not rebuilt: they are immutable once built.
-        if (srcRegistry.all_of<TerrainComponent>(srcEntity))
-            newEntity.AddComponent<TerrainComponent>() = srcRegistry.get<TerrainComponent>(srcEntity);
-        if (srcRegistry.all_of<SequencerComponent>(srcEntity))
-            newEntity.AddComponent<SequencerComponent>() = srcRegistry.get<SequencerComponent>(srcEntity);
-        if (srcRegistry.all_of<Joint3DComponent>(srcEntity))
-        {
-            Joint3DComponent& joint = newEntity.AddComponent<Joint3DComponent>();
-            joint = srcRegistry.get<Joint3DComponent>(srcEntity);
-            joint.RuntimeConstraint = nullptr; // the copy builds its own in Play
-        }
-        if (srcRegistry.all_of<UIRectComponent>(srcEntity))
-            newEntity.AddComponent<UIRectComponent>() = srcRegistry.get<UIRectComponent>(srcEntity);
-        if (srcRegistry.all_of<UIImageComponent>(srcEntity))
-            newEntity.AddComponent<UIImageComponent>() = srcRegistry.get<UIImageComponent>(srcEntity);
-        if (srcRegistry.all_of<UITextComponent>(srcEntity))
-            newEntity.AddComponent<UITextComponent>() = srcRegistry.get<UITextComponent>(srcEntity);
-        if (srcRegistry.all_of<UIButtonComponent>(srcEntity))
-            newEntity.AddComponent<UIButtonComponent>() = srcRegistry.get<UIButtonComponent>(srcEntity);
-        if (srcRegistry.all_of<UIProgressBarComponent>(srcEntity))
-            newEntity.AddComponent<UIProgressBarComponent>() = srcRegistry.get<UIProgressBarComponent>(srcEntity);
-
-        // Copy PointLightComponent
-        if (srcRegistry.all_of<PointLightComponent>(srcEntity))
-        {
-            auto& src = srcRegistry.get<PointLightComponent>(srcEntity);
-            auto& dst = newEntity.AddComponent<PointLightComponent>();
-            dst.Color = src.Color;
-            dst.Intensity = src.Intensity;
-            dst.Radius = src.Radius;
-        }
-
-        // Copy SpotLightComponent
-        if (srcRegistry.all_of<SpotLightComponent>(srcEntity))
-        {
-            auto& src = srcRegistry.get<SpotLightComponent>(srcEntity);
-            auto& dst = newEntity.AddComponent<SpotLightComponent>();
-            dst.Color = src.Color;
-            dst.Intensity = src.Intensity;
-            dst.Radius = src.Radius;
-            dst.InnerConeAngle = src.InnerConeAngle;
-            dst.OuterConeAngle = src.OuterConeAngle;
-        }
-
-        // Copy RigidBody3DComponent
-        if (srcRegistry.all_of<RigidBody3DComponent>(srcEntity))
-        {
-            auto& src = srcRegistry.get<RigidBody3DComponent>(srcEntity);
-            auto& dst = newEntity.AddComponent<RigidBody3DComponent>();
-            dst.Type = src.Type;
-            dst.Mass = src.Mass;
-            dst.LinearDamping = src.LinearDamping;
-            dst.AngularDamping = src.AngularDamping;
-            for (int i = 0; i < 6; i++) dst.AllowedDOFs[i] = src.AllowedDOFs[i];
-            dst.IsSensor = src.IsSensor;
-            dst.CenterOfMassOffset = src.CenterOfMassOffset;
-            dst.OverrideInertia = src.OverrideInertia;
-            dst.Inertia = src.Inertia;
-        }
-
-        if (srcRegistry.all_of<BoxCollider3DComponent>(srcEntity))
-            newEntity.AddComponent<BoxCollider3DComponent>() = srcRegistry.get<BoxCollider3DComponent>(srcEntity);
-        if (srcRegistry.all_of<SphereCollider3DComponent>(srcEntity))
-            newEntity.AddComponent<SphereCollider3DComponent>() = srcRegistry.get<SphereCollider3DComponent>(srcEntity);
-        if (srcRegistry.all_of<CapsuleCollider3DComponent>(srcEntity))
-            newEntity.AddComponent<CapsuleCollider3DComponent>() =
-                srcRegistry.get<CapsuleCollider3DComponent>(srcEntity);
-        if (srcRegistry.all_of<CylinderCollider3DComponent>(srcEntity))
-            newEntity.AddComponent<CylinderCollider3DComponent>() =
-                srcRegistry.get<CylinderCollider3DComponent>(srcEntity);
-        if (srcRegistry.all_of<MeshCollider3DComponent>(srcEntity))
-            newEntity.AddComponent<MeshCollider3DComponent>() = srcRegistry.get<MeshCollider3DComponent>(srcEntity);
+        CopyComponents(srcRegistry, srcEntity, newEntity);
     }
 
     return newScene;
@@ -554,20 +571,10 @@ void Scene::DestroyEntity(Entity entity)
         Physics::DestroyJointsOf(*this, e);
         if (JPH::BodyInterface* bodies = m_PhysicsSystem3D.GetBodyInterface())
         {
-            const auto removeBody = [bodies](uint32_t& id)
-            {
-                if (id == 0xFFFFFFFF)
-                    return;
-                const JPH::BodyID body(id);
-                if (bodies->IsAdded(body))
-                    bodies->RemoveBody(body);
-                bodies->DestroyBody(body);
-                id = 0xFFFFFFFF;
-            };
             if (auto* rb = e.TryGetComponent<RigidBody3DComponent>())
-                removeBody(rb->RuntimeBodyID);
+                DestroyBody(*bodies, rb->RuntimeBodyID);
             if (auto* terrain = e.TryGetComponent<TerrainComponent>())
-                removeBody(terrain->RuntimeBodyID);
+                DestroyBody(*bodies, terrain->RuntimeBodyID);
         }
 
         UnindexEntity(uuid);
@@ -582,6 +589,109 @@ void Scene::DestroyEntity(Entity entity)
     };
 
     destroyRecursive(entity, destroyRecursive);
+}
+
+bool Scene::IsEntityActive(Entity entity)
+{
+    for (Entity e = entity; e; e = GetParentEntity(e))
+        if (!e.GetComponent<TagComponent>().Enabled)
+            return false;
+    return true;
+}
+
+void Scene::SetEntityEnabled(Entity entity, bool enabled)
+{
+    auto& tag = entity.GetComponent<TagComponent>();
+    if (tag.Enabled == enabled)
+        return;
+    tag.Enabled = enabled;
+    // Under a hidden parent nothing changes, and outside Play there are no bodies.
+    if (!m_Running || !IsEntityActive(GetParentEntity(entity)))
+        return;
+
+    // A body exists exactly while its entity is active. A descendant that is
+    // itself disabled keeps its subtree hidden either way, so it is not walked.
+    JPH::BodyInterface* bodies = m_PhysicsSystem3D.GetBodyInterface();
+    std::vector<Entity> pending{entity};
+    while (!pending.empty())
+    {
+        Entity e = pending.back();
+        pending.pop_back();
+        if (e != entity && !e.GetComponent<TagComponent>().Enabled)
+            continue;
+        if (auto* rb = e.TryGetComponent<RigidBody3DComponent>())
+        {
+            if (enabled && rb->RuntimeBodyID == 0xFFFFFFFF)
+                CreateRigidBody3D(e);
+            else if (!enabled && bodies != nullptr)
+            {
+                Physics::DestroyJointsOf(*this, e);
+                DestroyBody(*bodies, rb->RuntimeBodyID);
+            }
+        }
+        if (auto* rb2d = e.TryGetComponent<RigidBody2DComponent>();
+            rb2d != nullptr && b2Body_IsValid(rb2d->RuntimeBody))
+        {
+            if (enabled)
+                b2Body_Enable(rb2d->RuntimeBody);
+            else
+                b2Body_Disable(rb2d->RuntimeBody);
+        }
+        for (const u64 child : e.GetComponent<RelationshipComponent>().Children)
+            if (Entity c = GetEntityWithUUID(child))
+                pending.push_back(c);
+    }
+}
+
+Entity Scene::DuplicateEntity(Entity source, const glm::vec3& position, const glm::quat& rotation)
+{
+    std::unordered_map<u64, u64> copyOf; // source UUID -> copy UUID
+    std::vector<Entity> copies;
+    const auto copyTree = [&](Entity from, Entity parent, auto& self) -> Entity
+    {
+        // By value: creating entities can grow the pools these live in.
+        const std::string name = from.GetComponent<TagComponent>().Tag;
+        const std::vector<u64> children = from.GetComponent<RelationshipComponent>().Children;
+        Entity copy = CreateEntity(name);
+        CopyComponents(m_registry, from, copy);
+        copyOf.emplace(from.GetUUID(), copy.GetUUID());
+        copies.push_back(copy);
+        if (parent)
+            AttachChildEntity(copy, parent);
+        for (const u64 child : children)
+            if (Entity c = GetEntityWithUUID(child))
+                self(c, copy, self);
+        return copy;
+    };
+    const glm::vec3 scale = GetWorldScale(source);
+    Entity root = copyTree(source, {}, copyTree);
+    auto& transform = root.GetComponent<TransformComponent>();
+    transform.Translation = position;
+    transform.Rotation = glm::eulerAngles(rotation);
+    transform.Scale = scale;
+
+    // References inside the copied tree name the copies, not the originals.
+    const auto remap = [&copyOf](u64& id)
+    {
+        if (const auto it = copyOf.find(id); it != copyOf.end())
+            id = it->second;
+    };
+    for (Entity copy : copies)
+    {
+        if (auto* node = copy.TryGetComponent<ModelNodeComponent>())
+            remap(node->ModelEntity);
+        if (auto* joint = copy.TryGetComponent<Joint3DComponent>())
+            remap(joint->ConnectedEntity);
+        if (auto* sequencer = copy.TryGetComponent<SequencerComponent>())
+            for (SequenceTrack& track : sequencer->Data.Tracks)
+                remap(track.Target);
+    }
+
+    if (m_Running)
+        for (Entity copy : copies)
+            if (copy.HasComponent<RigidBody3DComponent>() && IsEntityActive(copy))
+                CreateRigidBody3D(copy);
+    return root;
 }
 
 // --- Issue #17: hierarchy helpers ---
@@ -1303,7 +1413,7 @@ void Scene::RenderEditorScene(Timestep ts, EditorCamera& camera, bool drawGrid)
     RenderLightIcons(camera, m_WorldTransformCache);
     Renderer2D::EndScene();
 
-    auto lights = RD3d::LightSystem::ExtractLights(m_registry);
+    auto lights = RD3d::LightSystem::ExtractLights(m_registry, &m_HiddenEntities);
     Renderer3D::BeginScene(camera, lights);
     RenderModels(ts, m_WorldTransformCache);
     // Last: the grid blends over what is drawn and is hidden where geometry is nearer.
@@ -1376,6 +1486,7 @@ void Scene::UpdateWorldTransformCache()
     UHE_PROFILE_FUNCTION();
     m_WorldTransformCache.clear();
     m_WorldTransformByUUID.clear();
+    m_HiddenEntities.clear();
 
     // Bucket entities by parent UUID in one pass; entities without a parent
     // (or whose parent no longer exists) become roots.
@@ -1406,11 +1517,12 @@ void Scene::UpdateWorldTransformCache()
     {
         Entity entity;
         glm::mat4 parentWorld;
+        bool parentActive;
     };
     std::vector<StackEntry> stack;
     stack.reserve(roots.size());
     for (auto it = roots.rbegin(); it != roots.rend(); ++it)
-        stack.push_back({*it, glm::mat4(1.0f)});
+        stack.push_back({*it, glm::mat4(1.0f), true});
 
     while (!stack.empty())
     {
@@ -1426,12 +1538,15 @@ void Scene::UpdateWorldTransformCache()
 
         m_WorldTransformCache[(entt::entity)entry.entity] = world;
         m_WorldTransformByUUID[entry.entity.GetUUID()] = world;
+        const bool active = entry.parentActive && entry.entity.GetComponent<TagComponent>().Enabled;
+        if (!active)
+            m_HiddenEntities.insert(static_cast<entt::entity>(entry.entity));
 
         auto childIt = childrenOf.find(entry.entity.GetUUID());
         if (childIt != childrenOf.end())
         {
             for (auto cit = childIt->second.rbegin(); cit != childIt->second.rend(); ++cit)
-                stack.push_back({*cit, world});
+                stack.push_back({*cit, world, active});
         }
     }
 }
@@ -1449,6 +1564,8 @@ void Scene::RenderSprites(Timestep ts, const std::unordered_map<entt::entity, gl
     auto spriteView = m_registry.view<TransformComponent, SpriteRendererComponent>();
     for (auto entityID : spriteView)
     {
+        if (m_HiddenEntities.contains(entityID))
+            continue;
         auto [transform, sprite] = spriteView.get<TransformComponent, SpriteRendererComponent>(entityID);
 
         Renderer2D::DrawSprite(GetWorldFromCache(worldTransforms, entityID), sprite, (i32)entityID);
@@ -1457,6 +1574,8 @@ void Scene::RenderSprites(Timestep ts, const std::unordered_map<entt::entity, gl
     auto textView = m_registry.view<TransformComponent, TextComponent>();
     for (auto entityID : textView)
     {
+        if (m_HiddenEntities.contains(entityID))
+            continue;
         auto [transform, text] = textView.get<TransformComponent, TextComponent>(entityID);
         Renderer2D::DrawString(text.TextString, text.FontAsset, GetWorldFromCache(worldTransforms, entityID), text.Color,
                                text.Kerning, text.LineSpacing, (i32)entityID);
@@ -1465,7 +1584,7 @@ void Scene::RenderSprites(Timestep ts, const std::unordered_map<entt::entity, gl
     auto animOnlyView = m_registry.view<TransformComponent, SpriteAnimationComponent>();
     for (auto entityID : animOnlyView)
     {
-        if (m_registry.all_of<SpriteRendererComponent>(entityID))
+        if (m_registry.all_of<SpriteRendererComponent>(entityID) || m_HiddenEntities.contains(entityID))
             continue;
 
         auto [transform, comp] = animOnlyView.get<TransformComponent, SpriteAnimationComponent>(entityID);
@@ -1535,7 +1654,7 @@ void Scene::RenderModels(Timestep ts, const std::unordered_map<entt::entity, glm
     for (auto entity : view)
     {
         auto [transform, model] = view.get<TransformComponent, Model3DComponent>(entity);
-        if (!model.IsLoaded || !model.ModelData)
+        if (!model.IsLoaded || !model.ModelData || m_HiddenEntities.contains(entity))
             continue;
 
         // Issue #17: if this model's glTF tree was expanded into child node
@@ -1574,7 +1693,7 @@ void Scene::RenderModels(Timestep ts, const std::unordered_map<entt::entity, glm
     for (auto entity : terrainView)
     {
         const auto& terrain = terrainView.get<TerrainComponent>(entity);
-        if (!terrain.Mesh)
+        if (!terrain.Mesh || m_HiddenEntities.contains(entity))
             continue;
         Renderer3D::SetFoliage(0.0f, 1.0f);
         Renderer3D::SubmitModel(*terrain.Mesh, GetWorldFromCache(worldTransforms, entity), (int)entity, nullptr);
@@ -1598,6 +1717,8 @@ void Scene::RenderModels(Timestep ts, const std::unordered_map<entt::entity, glm
 
     for (auto entity : nodeView)
     {
+        if (m_HiddenEntities.contains(entity))
+            continue;
         auto& nodeComp = nodeView.get<ModelNodeComponent>(entity);
 
         Entity modelEntity = GetEntityWithUUID(nodeComp.ModelEntity);
@@ -1711,6 +1832,13 @@ void Scene::EndRuntimeFrame(Timestep elapsed)
     StepAnimators(elapsed);
     StepSequences(elapsed);
     UpdateAudioSources(elapsed, true);
+    // 3D sound is heard from the primary camera, in editor Play and in a shipped game alike.
+    if (Entity camera = GetPrimaryCameraEntity())
+    {
+        const glm::mat4 world = GetWorldSpaceTransformMatrix(camera);
+        Audio::AudioEngine::SetListenerPosition(glm::vec3(world[3]), glm::normalize(-glm::vec3(world[2])),
+                                                glm::normalize(glm::vec3(world[1])));
+    }
 
     // Issue #17: world transforms are refreshed in RenderRuntimeScene so the
     // graph path also sees UI/script changes made after this step.
@@ -1907,8 +2035,9 @@ void Scene::RenderWater()
 {
     auto view = m_registry.view<TransformComponent, WaterComponent>();
     for (auto entity : view)
-        WaterRenderer::Submit(GetWorldFromCache(m_WorldTransformCache, entity), view.get<WaterComponent>(entity),
-                              static_cast<int>(entity));
+        if (!m_HiddenEntities.contains(entity))
+            WaterRenderer::Submit(GetWorldFromCache(m_WorldTransformCache, entity), view.get<WaterComponent>(entity),
+                                  static_cast<int>(entity));
 }
 
 void Scene::BuildRuntimeRenderCache()
@@ -1967,7 +2096,7 @@ void Scene::RenderRuntimeScene(Timestep ts)
     RenderSprites(ts, m_WorldTransformCache);
     Renderer2D::EndScene();
 
-    auto lights = RD3d::LightSystem::ExtractLights(m_registry);
+    auto lights = RD3d::LightSystem::ExtractLights(m_registry, &m_HiddenEntities);
     Renderer3D::BeginScene(*mainCamera, cameraTransform, lights);
 
     RenderModels(ts, m_WorldTransformCache);
@@ -2128,6 +2257,8 @@ void Scene::OnRuntimeStart()
         );
 
         b2CreatePolygonShape(bodyId, &shapeDef, &box);
+        if (!IsEntityActive(Entity{entity, this}))
+            b2Body_Disable(bodyId);
     }
 
     // --- 3D Physics (Jolt) ---
@@ -2137,178 +2268,184 @@ void Scene::OnRuntimeStart()
     if (m_PhysicsSettings.TickRate > 0.0f)
         m_SimulationClock.SetFixedStep(1.0 / static_cast<double>(m_PhysicsSettings.TickRate));
     m_PhysicsSystem3D.InitializeScene();
-    JPH::BodyInterface* bodyInterface = m_PhysicsSystem3D.GetBodyInterface();
     // A scene started without a frame before it (the game runtime) has not built its terrains yet.
     UpdateTerrains();
     CreateTerrainBodies();
 
-    auto view3d = m_registry.view<TransformComponent, RigidBody3DComponent>();
-    for (auto entity : view3d)
-    {
-        auto& rb3d = view3d.get<RigidBody3DComponent>(entity);
-        // The size the entity is drawn at, its parents' scale included.
-        const glm::vec3 scale = GetWorldScale(Entity{entity, this});
-
-        const bool dynamic = rb3d.Type == RigidBody3DComponent::BodyType::Dynamic;
-        JPH::ShapeRefC shape = nullptr;
-        glm::vec3 offset(0.0f);
-        glm::vec3 rotation(0.0f);
-        float friction = 0.2f;
-        float restitution = 0.0f;
-
-        // Determine shape
-        if (m_registry.all_of<BoxCollider3DComponent>(entity))
-        {
-            auto& bc = m_registry.get<BoxCollider3DComponent>(entity);
-            glm::vec3 scaleExtents = bc.HalfExtent * scale;
-            shape = new JPH::BoxShape(JPH::Vec3(scaleExtents.x, scaleExtents.y, scaleExtents.z));
-            offset = bc.Offset;
-            rotation = bc.Rotation;
-            friction = bc.Friction;
-            restitution = bc.Restitution;
-        }
-        else if (m_registry.all_of<SphereCollider3DComponent>(entity))
-        {
-            auto& sc = m_registry.get<SphereCollider3DComponent>(entity);
-            float maxScale = std::max(std::max(scale.x, scale.y), scale.z);
-            shape = new JPH::SphereShape(sc.Radius * maxScale);
-            offset = sc.Offset;
-            rotation = sc.Rotation;
-            friction = sc.Friction;
-            restitution = sc.Restitution;
-        }
-        else if (m_registry.all_of<CapsuleCollider3DComponent>(entity))
-        {
-            auto& cc = m_registry.get<CapsuleCollider3DComponent>(entity);
-            float maxScale = std::max(scale.x, scale.z);
-            shape = new JPH::CapsuleShape(cc.HalfHeight * scale.y, cc.Radius * maxScale);
-            offset = cc.Offset;
-            rotation = cc.Rotation;
-            friction = cc.Friction;
-            restitution = cc.Restitution;
-        }
-        else if (m_registry.all_of<CylinderCollider3DComponent>(entity))
-        {
-            auto& cc = m_registry.get<CylinderCollider3DComponent>(entity);
-            const float radius = cc.Radius * std::max(scale.x, scale.z);
-            const float halfHeight = cc.HalfHeight * scale.y;
-            // Jolt rounds the edges by a convex radius that must fit inside the
-            // cylinder: a thin wheel gets a smaller one than the default.
-            const float convexRadius = std::min(JPH::cDefaultConvexRadius, 0.5f * std::min(radius, halfHeight));
-            shape = CreateShape(JPH::CylinderShapeSettings(halfHeight, radius, convexRadius),
-                                m_registry.get<TagComponent>(entity).Tag);
-            offset = cc.Offset;
-            rotation = cc.Rotation;
-            friction = cc.Friction;
-            restitution = cc.Restitution;
-        }
-        else if (m_registry.all_of<MeshCollider3DComponent>(entity))
-        {
-            auto& mc = m_registry.get<MeshCollider3DComponent>(entity);
-            const std::string& name = m_registry.get<TagComponent>(entity).Tag;
-            bool convex = mc.Convex;
-            if (!convex && dynamic)
-            {
-                UHE_CORE_WARN("Physics: '{0}' is dynamic and Jolt cannot simulate a triangle mesh; its mesh collider "
-                              "is built as a convex hull",
-                              name);
-                convex = true;
-            }
-            const auto* model = m_registry.try_get<Model3DComponent>(entity);
-            const RD3d::Model* geometry = model != nullptr && model->IsLoaded ? model->ModelData.get() : nullptr;
-            RD3d::Model own;
-            if (!mc.ModelPath.empty())
-            {
-                // Never drawn, so only its geometry is read, with or without a device.
-                RD3d::ModelLoadOptions load;
-                load.upload = false;
-                geometry = own.loadModel(mc.ModelPath, load) ? &own : nullptr;
-            }
-            shape = CreateModelShape(geometry, scale, convex, name);
-            friction = mc.Friction;
-            restitution = mc.Restitution;
-        }
-
-        if (shape)
-        {
-            // The offset is in the entity's space, so it scales with the entity like the shape does.
-            if (offset != glm::vec3(0.0f) || rotation != glm::vec3(0.0f))
-            {
-                if (rotation != glm::vec3(0.0f) && (scale.x != scale.y || scale.y != scale.z))
-                    UHE_CORE_WARN("Physics: '{0}' has a rotated collider and a non-uniform scale; the scale "
-                                  "stretches the collider along its own axes, not the entity's",
-                                  m_registry.get<TagComponent>(entity).Tag);
-                const glm::vec3 at = offset * scale;
-                const glm::quat turn(rotation);
-                shape = new JPH::RotatedTranslatedShape(JPH::Vec3(at.x, at.y, at.z),
-                                                        JPH::Quat(turn.x, turn.y, turn.z, turn.w), shape);
-            }
-            if (dynamic && rb3d.CenterOfMassOffset != glm::vec3(0.0f))
-            {
-                const glm::vec3& com = rb3d.CenterOfMassOffset;
-                shape = new JPH::OffsetCenterOfMassShape(shape, JPH::Vec3(com.x, com.y, com.z));
-            }
-
-            JPH::EMotionType motionType = JPH::EMotionType::Static;
-            JPH::ObjectLayer layer = 0; // Layers::NON_MOVING
-
-            if (rb3d.Type == RigidBody3DComponent::BodyType::Dynamic)
-            {
-                motionType = JPH::EMotionType::Dynamic;
-                layer = 1; // Layers::MOVING
-            }
-            else if (rb3d.Type == RigidBody3DComponent::BodyType::Kinematic)
-            {
-                motionType = JPH::EMotionType::Kinematic;
-                layer = 1; // Layers::MOVING
-            }
-
-            // Where the entity is seen, under whatever parents it has: the body lives in world space.
-            const auto [position, q] = GetWorldPose(Entity{entity, this});
-            JPH::BodyCreationSettings bodySettings(shape, JPH::Vec3(position.x, position.y, position.z),
-                                                   JPH::Quat(q.x, q.y, q.z, q.w), motionType, layer);
-
-            bodySettings.mFriction = friction;
-            bodySettings.mRestitution = restitution;
-            bodySettings.mLinearDamping = rb3d.LinearDamping;
-            bodySettings.mAngularDamping = rb3d.AngularDamping;
-            bodySettings.mIsSensor = rb3d.IsSensor;
-
-            if (dynamic)
-            {
-                bodySettings.mMassPropertiesOverride.mMass = rb3d.Mass;
-                if (rb3d.OverrideInertia)
-                {
-                    bodySettings.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;
-                    bodySettings.mMassPropertiesOverride.mInertia =
-                        JPH::Mat44::sScale(JPH::Vec3(rb3d.Inertia.x, rb3d.Inertia.y, rb3d.Inertia.z));
-                }
-                else
-                {
-                    bodySettings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
-                }
-            }
-            else if (motionType == JPH::EMotionType::Kinematic && shape->GetType() == JPH::EShapeType::Mesh)
-            {
-                // Triangles have no volume to take a mass from, and Jolt wants one for any moving body; forces
-                // never move a kinematic body, so any valid mass does.
-                bodySettings.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;
-                bodySettings.mMassPropertiesOverride.SetMassAndInertiaOfSolidBox(JPH::Vec3::sOne(), 1.0f);
-            }
-
-            // The entity rides on the body, so a ray hit (a range sensor) names it.
-            bodySettings.mUserData = static_cast<JPH::uint64>(static_cast<u32>(entity));
-            JPH::Body* body = bodyInterface->CreateBody(bodySettings);
-            if (body)
-            {
-                bodyInterface->AddBody(body->GetID(), JPH::EActivation::Activate);
-                rb3d.RuntimeBodyID = body->GetID().GetIndexAndSequenceNumber();
-            }
-        }
-    }
+    // A hidden entity gets its body when it is shown (SetEntityEnabled).
+    for (auto entity : m_registry.view<TransformComponent, RigidBody3DComponent>())
+        if (IsEntityActive(Entity{entity, this}))
+            CreateRigidBody3D(entity);
 
     // Joints last: they join bodies that now exist.
     Physics::CreateJoints(*this);
+}
+
+void Scene::CreateRigidBody3D(entt::entity entity)
+{
+    JPH::BodyInterface* bodyInterface = m_PhysicsSystem3D.GetBodyInterface();
+    if (bodyInterface == nullptr)
+        return;
+    auto& rb3d = m_registry.get<RigidBody3DComponent>(entity);
+    // The size the entity is drawn at, its parents' scale included.
+    const glm::vec3 scale = GetWorldScale(Entity{entity, this});
+
+    const bool dynamic = rb3d.Type == RigidBody3DComponent::BodyType::Dynamic;
+    JPH::ShapeRefC shape = nullptr;
+    glm::vec3 offset(0.0f);
+    glm::vec3 rotation(0.0f);
+    float friction = 0.2f;
+    float restitution = 0.0f;
+
+    // Determine shape
+    if (m_registry.all_of<BoxCollider3DComponent>(entity))
+    {
+        auto& bc = m_registry.get<BoxCollider3DComponent>(entity);
+        glm::vec3 scaleExtents = bc.HalfExtent * scale;
+        shape = new JPH::BoxShape(JPH::Vec3(scaleExtents.x, scaleExtents.y, scaleExtents.z));
+        offset = bc.Offset;
+        rotation = bc.Rotation;
+        friction = bc.Friction;
+        restitution = bc.Restitution;
+    }
+    else if (m_registry.all_of<SphereCollider3DComponent>(entity))
+    {
+        auto& sc = m_registry.get<SphereCollider3DComponent>(entity);
+        float maxScale = std::max(std::max(scale.x, scale.y), scale.z);
+        shape = new JPH::SphereShape(sc.Radius * maxScale);
+        offset = sc.Offset;
+        rotation = sc.Rotation;
+        friction = sc.Friction;
+        restitution = sc.Restitution;
+    }
+    else if (m_registry.all_of<CapsuleCollider3DComponent>(entity))
+    {
+        auto& cc = m_registry.get<CapsuleCollider3DComponent>(entity);
+        float maxScale = std::max(scale.x, scale.z);
+        shape = new JPH::CapsuleShape(cc.HalfHeight * scale.y, cc.Radius * maxScale);
+        offset = cc.Offset;
+        rotation = cc.Rotation;
+        friction = cc.Friction;
+        restitution = cc.Restitution;
+    }
+    else if (m_registry.all_of<CylinderCollider3DComponent>(entity))
+    {
+        auto& cc = m_registry.get<CylinderCollider3DComponent>(entity);
+        const float radius = cc.Radius * std::max(scale.x, scale.z);
+        const float halfHeight = cc.HalfHeight * scale.y;
+        // Jolt rounds the edges by a convex radius that must fit inside the
+        // cylinder: a thin wheel gets a smaller one than the default.
+        const float convexRadius = std::min(JPH::cDefaultConvexRadius, 0.5f * std::min(radius, halfHeight));
+        shape = CreateShape(JPH::CylinderShapeSettings(halfHeight, radius, convexRadius),
+                            m_registry.get<TagComponent>(entity).Tag);
+        offset = cc.Offset;
+        rotation = cc.Rotation;
+        friction = cc.Friction;
+        restitution = cc.Restitution;
+    }
+    else if (m_registry.all_of<MeshCollider3DComponent>(entity))
+    {
+        auto& mc = m_registry.get<MeshCollider3DComponent>(entity);
+        const std::string& name = m_registry.get<TagComponent>(entity).Tag;
+        bool convex = mc.Convex;
+        if (!convex && dynamic)
+        {
+            UHE_CORE_WARN("Physics: '{0}' is dynamic and Jolt cannot simulate a triangle mesh; its mesh collider "
+                          "is built as a convex hull",
+                          name);
+            convex = true;
+        }
+        const auto* model = m_registry.try_get<Model3DComponent>(entity);
+        const RD3d::Model* geometry = model != nullptr && model->IsLoaded ? model->ModelData.get() : nullptr;
+        RD3d::Model own;
+        if (!mc.ModelPath.empty())
+        {
+            // Never drawn, so only its geometry is read, with or without a device.
+            RD3d::ModelLoadOptions load;
+            load.upload = false;
+            geometry = own.loadModel(mc.ModelPath, load) ? &own : nullptr;
+        }
+        shape = CreateModelShape(geometry, scale, convex, name);
+        friction = mc.Friction;
+        restitution = mc.Restitution;
+    }
+
+    if (shape)
+    {
+        // The offset is in the entity's space, so it scales with the entity like the shape does.
+        if (offset != glm::vec3(0.0f) || rotation != glm::vec3(0.0f))
+        {
+            if (rotation != glm::vec3(0.0f) && (scale.x != scale.y || scale.y != scale.z))
+                UHE_CORE_WARN("Physics: '{0}' has a rotated collider and a non-uniform scale; the scale "
+                              "stretches the collider along its own axes, not the entity's",
+                              m_registry.get<TagComponent>(entity).Tag);
+            const glm::vec3 at = offset * scale;
+            const glm::quat turn(rotation);
+            shape = new JPH::RotatedTranslatedShape(JPH::Vec3(at.x, at.y, at.z),
+                                                    JPH::Quat(turn.x, turn.y, turn.z, turn.w), shape);
+        }
+        if (dynamic && rb3d.CenterOfMassOffset != glm::vec3(0.0f))
+        {
+            const glm::vec3& com = rb3d.CenterOfMassOffset;
+            shape = new JPH::OffsetCenterOfMassShape(shape, JPH::Vec3(com.x, com.y, com.z));
+        }
+
+        JPH::EMotionType motionType = JPH::EMotionType::Static;
+        JPH::ObjectLayer layer = 0; // Layers::NON_MOVING
+
+        if (rb3d.Type == RigidBody3DComponent::BodyType::Dynamic)
+        {
+            motionType = JPH::EMotionType::Dynamic;
+            layer = 1; // Layers::MOVING
+        }
+        else if (rb3d.Type == RigidBody3DComponent::BodyType::Kinematic)
+        {
+            motionType = JPH::EMotionType::Kinematic;
+            layer = 1; // Layers::MOVING
+        }
+
+        // Where the entity is seen, under whatever parents it has: the body lives in world space.
+        const auto [position, q] = GetWorldPose(Entity{entity, this});
+        JPH::BodyCreationSettings bodySettings(shape, JPH::Vec3(position.x, position.y, position.z),
+                                               JPH::Quat(q.x, q.y, q.z, q.w), motionType, layer);
+
+        bodySettings.mFriction = friction;
+        bodySettings.mRestitution = restitution;
+        bodySettings.mLinearDamping = rb3d.LinearDamping;
+        bodySettings.mAngularDamping = rb3d.AngularDamping;
+        bodySettings.mIsSensor = rb3d.IsSensor;
+
+        if (dynamic)
+        {
+            bodySettings.mMassPropertiesOverride.mMass = rb3d.Mass;
+            if (rb3d.OverrideInertia)
+            {
+                bodySettings.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;
+                bodySettings.mMassPropertiesOverride.mInertia =
+                    JPH::Mat44::sScale(JPH::Vec3(rb3d.Inertia.x, rb3d.Inertia.y, rb3d.Inertia.z));
+            }
+            else
+            {
+                bodySettings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+            }
+        }
+        else if (motionType == JPH::EMotionType::Kinematic && shape->GetType() == JPH::EShapeType::Mesh)
+        {
+            // Triangles have no volume to take a mass from, and Jolt wants one for any moving body; forces
+            // never move a kinematic body, so any valid mass does.
+            bodySettings.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;
+            bodySettings.mMassPropertiesOverride.SetMassAndInertiaOfSolidBox(JPH::Vec3::sOne(), 1.0f);
+        }
+
+        // The entity rides on the body, so a ray hit (a range sensor) names it.
+        bodySettings.mUserData = static_cast<JPH::uint64>(static_cast<u32>(entity));
+        JPH::Body* body = bodyInterface->CreateBody(bodySettings);
+        if (body)
+        {
+            bodyInterface->AddBody(body->GetID(), JPH::EActivation::Activate);
+            rb3d.RuntimeBodyID = body->GetID().GetIndexAndSequenceNumber();
+        }
+    }
 }
 
 void Scene::UpdateUI(glm::vec2 screenSize, const UI::Pointer& pointer)

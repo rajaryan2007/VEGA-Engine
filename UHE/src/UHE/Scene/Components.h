@@ -84,6 +84,10 @@ struct UHE_API TextComponent
 struct UHE_API TagComponent
 {
     std::string Tag;
+    /// Off hides the entity and everything under it: nothing is drawn or lit,
+    /// its rigid bodies leave the world and its script does not run
+    /// (Scene::SetEntityEnabled, Scene::IsEntityActive).
+    bool Enabled = true;
 
     TagComponent() = default;
     TagComponent(const TagComponent&) = default;

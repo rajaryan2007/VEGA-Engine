@@ -126,27 +126,21 @@ PROPS = [
     Prop("modular_industrial_pipes_01", (19.85, 3.5, 10), 270, False),
     Prop("security_camera_02", (-26, 7.5, -11.7), 200, False),
     Prop("security_camera_02", (20.1, 6, -7.5), 300, False),
+    # Lamp fittings, unlit: the sun is up, and a light no one sees is still paid
+    # for at every pixel it reaches.
+    Prop("security_light", (-24, 6.0, -11.75), 0, False),
+    Prop("security_light", (-10, 6.0, -11.75), 0, False),
+    Prop("security_light", (4, 6.0, -11.75), 0, False),
+    Prop("security_light", (19.75, 5.2, -6), 270, False),
+    Prop("security_light", (19.75, 5.2, 9), 270, False),
+    Prop("industrial_wall_lamp", (-29.95, 3.2, -4), 90, False),
+    Prop("industrial_wall_lamp", (-29.95, 3.2, 12), 90, False),
+    Prop("industrial_wall_lamp", (-10, 3.2, 21.95), 180, False),
+    Prop("industrial_wall_lamp", (10, 3.2, 21.95), 180, False),
 ]
 
 # Doors on the warehouse fronts (rollershutter_door: 3.08 wide, origin 0.54 in from its left edge).
 DOORS = [((-21, 1.2, -11.95), 0), ((-14, 1.2, -11.95), 0), ((-7, 1.2, -11.95), 0), ((19.95, 0, 0), 270)]
 
-# Lamps over the yard: a wall fitting and the spot light under it. Warm sodium
-# lamps on the brick, cold security floods on the steel. In the low sun only the
-# floods on the dock throw shadows worth their cost, and the small wall fittings
-# are dark: in daylight their light is not seen, and every light is paid for
-# at every pixel it reaches.
-Lamp = namedtuple("Lamp", "asset position yaw color intensity shadows")
-LAMPS = [
-    Lamp("security_light", (-24, 6.0, -11.75), 0, (1.0, 0.62, 0.3), 60, False),
-    Lamp("security_light", (-10, 6.0, -11.75), 0, (1.0, 0.62, 0.3), 60, True),
-    Lamp("security_light", (4, 6.0, -11.75), 0, (1.0, 0.62, 0.3), 60, False),
-    Lamp("security_light", (19.75, 5.2, -6), 270, (0.75, 0.85, 1.0), 55, False),
-    Lamp("security_light", (19.75, 5.2, 9), 270, (0.75, 0.85, 1.0), 55, False),
-    Lamp("industrial_wall_lamp", (-29.95, 3.2, -4), 90, None, 0, False),
-    Lamp("industrial_wall_lamp", (-29.95, 3.2, 12), 90, None, 0, False),
-    Lamp("industrial_wall_lamp", (-10, 3.2, 21.95), 180, None, 0, False),
-    Lamp("industrial_wall_lamp", (10, 3.2, 21.95), 180, None, 0, False),
-]
 
 PLAYER_START = (0.0, 0.0, 17.0)

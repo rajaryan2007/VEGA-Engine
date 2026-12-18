@@ -4,10 +4,10 @@
     python3 projects/Lockdown/Tools/fetch_assets.py
 
 Everything comes from Poly Haven (https://polyhaven.com), CC0, about 190 MB.
-Props are used as they come: their glTF goes into Assets/Models/<asset>/,
-where the scene names it. The two weapons, which the Blender build takes
-apart, and the surface textures the yard is built from go into .polyhaven/,
-and the sky panorama into Assets/Sky/. Files already present are kept, so a
+Everything the Blender build works from goes into .polyhaven/: the props,
+which it brings down to a triangle budget, the two weapons, which it takes
+apart, and the surface textures the yard is built from. The sky panorama goes
+straight into Assets/Sky/. Files already present are kept, so a
 rerun only fetches what is missing.
 """
 
@@ -19,7 +19,6 @@ import sys
 import urllib.request
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-MODELS = os.path.join(ROOT, "Assets", "Models")
 SURFACES = os.path.join(ROOT, ".polyhaven")
 SKY = os.path.join(ROOT, "Assets", "Sky")
 HEADERS = {"User-Agent": "uhe-lockdown-fetch"}
@@ -95,7 +94,7 @@ def main():
         fetch_model(asset, "2k", SURFACES)
         print("weapon", asset, flush=True)
     for asset in PROPS:
-        fetch_model(asset, "1k", MODELS)
+        fetch_model(asset, "1k", SURFACES)
         print("prop", asset, flush=True)
     for asset in TEXTURES:
         fetch_surface(asset)

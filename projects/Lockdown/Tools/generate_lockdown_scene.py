@@ -186,15 +186,6 @@ def write_yard():
     for position, yaw in layout.DOORS:
         entity("Door", position, (0, rad(yaw), 0), components=[model(prop_path("rollershutter_door"))])
 
-    for lamp in layout.LAMPS:
-        fitting = entity(lamp.asset, lamp.position, (0, rad(lamp.yaw), 0), components=[model(prop_path(lamp.asset))])
-        if lamp.intensity <= 0:
-            continue
-        # Down and a little out from the wall the fitting hangs on.
-        entity("Lamp Light", (0, -0.25, 0.3), (-(math.pi / 2 + 0.4), 0, 0), parent=fitting, components=[
-            ("SpotLightComponent", {"Color": lamp.color, "Intensity": lamp.intensity, "Radius": 16.0,
-                                    "InnerConeAngle": 0.45, "OuterConeAngle": 0.95, "CastShadows": lamp.shadows})])
-
 
 def write_sun():
     # The sun of the sky panorama is at azimuth SUN_AZIMUTH, on the horizon. The
@@ -229,6 +220,8 @@ def write_player():
     pistol = entity("Pistol", (0.1, -0.13, -0.3), parent=rig, components=[model("Models/Pistol/Pistol.gltf")])
     entity("Pistol Arm Right", parent=pistol, components=[model("Models/PistolArmRight/PistolArmRight.gltf")])
     entity("Pistol Arm Left", parent=pistol, components=[model("Models/PistolArmLeft/PistolArmLeft.gltf")])
+    entity("Pistol Arm Left Mag", parent=pistol, enabled=False,
+           components=[model("Models/PistolArmLeftMag/PistolArmLeftMag.gltf")])
     entity("Pistol Slide", parent=pistol, components=[model("Models/PistolSlide/PistolSlide.gltf")])
     entity("Pistol Magazine", parent=pistol, components=[model("Models/PistolMagazine/PistolMagazine.gltf")])
     muzzle = entity("Pistol Muzzle", (0, 0.066, -0.175), parent=pistol)
@@ -240,6 +233,8 @@ def write_player():
                    components=[model("Models/Rifle/Rifle.gltf")])
     entity("Rifle Arm Right", parent=rifle, components=[model("Models/RifleArmRight/RifleArmRight.gltf")])
     entity("Rifle Arm Left", parent=rifle, components=[model("Models/RifleArmLeft/RifleArmLeft.gltf")])
+    entity("Rifle Arm Left Load", parent=rifle, enabled=False,
+           components=[model("Models/RifleArmLeftLoad/RifleArmLeftLoad.gltf")])
     bolt_path = os.path.join(ASSETS, "Models", "RifleBolt", "RifleBolt.gltf")
     pivot = json.load(open(bolt_path))["nodes"][0]["extras"]["pivot"]
     entity("Rifle Bolt", tuple(pivot), parent=rifle, components=[model("Models/RifleBolt/RifleBolt.gltf")])
@@ -371,12 +366,24 @@ def write_hud():
     entity("HUD Tagline", parent=card, components=[centred((0, -55), (900, 30)),
                                                    label("The yard's security drones have turned. Hold out.", 20, 1,
                                                          (0.8, 0.84, 0.9, 1))])
-    entity("HUD Prompt", parent=card, components=[centred((0, 30), (900, 34)),
-                                                  label("CLICK TO START", 26, 1, (1.0, 0.72, 0.3, 1))])
+    # A button, not a click anywhere: the card also holds the sensitivity slider, which takes clicks.
+    amber = (1.0, 0.62, 0.18, 0.95)
+    entity("HUD Play", parent=card, components=[
+        centred((0, 25), (260, 52)), panel(amber, 10),
+        ("UIButtonComponent", {"NormalColor": amber, "HoverColor": (1.0, 0.72, 0.3, 1.0),
+                               "PressedColor": (0.8, 0.45, 0.1, 1.0), "Interactable": True}),
+        label("PLAY", 24, 1, (0.08, 0.05, 0.02, 1))])
+    entity("HUD Sensitivity Label", parent=card, components=[centred((-150, 95), (200, 24)),
+                                                             label("MOUSE SENSITIVITY", 15, 2, (0.7, 0.75, 0.8, 1))])
+    entity("HUD Sensitivity", parent=card, components=[
+        centred((40, 95), (160, 12)),
+        ("UIProgressBarComponent", {"Value": 0.29, "FillColor": amber, "CornerRadius": 5,
+                                    "BackgroundColor": (0.15, 0.17, 0.2, 0.95), "Interactable": True})])
+    entity("HUD Sensitivity Value", parent=card, components=[centred((160, 95), (70, 24)), label("1.60", 16, 0)])
     entity("HUD Controls", parent=card, components=[
-        centred((0, 120), (1000, 60)),
-        label("WASD move    SHIFT sprint    SPACE jump    MOUSE aim    LMB fire    RMB aim down sights\n"
-              "R reload    1 / 2 or wheel switch weapon    ESC release the mouse", 16, 1, (0.7, 0.75, 0.8, 1))])
+        centred((0, 165), (1000, 60)),
+        label("WASD run    SHIFT walk (quiet, steadier aim)    SPACE jump    MOUSE aim    LMB fire    RMB aim\n"
+              "R reload    1 / 2 or wheel switch weapon    ESC pause", 16, 1, (0.7, 0.75, 0.8, 1))])
 
 
 def write_scope_texture():
@@ -435,17 +442,15 @@ Environment:
     ReferenceHeight: 720
   Shadows:
     Enabled: true
-    CascadeCount: 3
-    Distance: 80
-    SplitLambda: 0.8
+    CascadeCount: 2
+    Distance: 55
+    SplitLambda: 0.85
     Resolution: 2048
     DepthBias: 0.6
     NormalBias: 1.5
-    Softness: 1.4
+    Softness: 1.0
   LocalShadows:
-    Enabled: true
-    TileResolution: 512
-    MaxTiles: 4
+    Enabled: false
   SSAO:
     Enabled: true
     Radius: 0.7
@@ -488,6 +493,9 @@ def main():
             "    Height: 900",
             "    Mode: Windowed",
             "    VSync: true",
+            # The 3D scene at 85% of the window, scaled up: integrated GPUs keep a
+            # steady frame rate, and the HUD stays sharp. -renderscale 1 for every pixel.
+            "    RenderScale: 0.85",
         ]) + "\n")
     print("wrote", ROOT, f"({len(entities)} entities)")
 

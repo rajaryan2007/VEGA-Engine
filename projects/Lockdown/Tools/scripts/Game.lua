@@ -2,10 +2,12 @@
 --
 -- Everything the HUD shows passes through here, except the ammunition, which
 -- Weapon.lua keeps. The mouse belongs to the game only while the cursor is
--- locked: Escape (or the window losing focus) releases it, which pauses.
+-- locked: Escape (or the window losing focus) releases it, which pauses. The
+-- card shown then has the Play button and the mouse sensitivity slider.
 
-local MOUSE_LEFT = 0
 local BREAK = 6.0 -- seconds between waves
+-- The slider's ends, in Counter-Strike sensitivity units (Player.lua).
+local SENSITIVITY_MIN, SENSITIVITY_MAX, SENSITIVITY_DEFAULT = 0.2, 5.0, 1.6
 local SPAWN_GAP = 1.6
 local MAX_IN_AIR = 6
 local SPAWNS = {
@@ -24,7 +26,8 @@ function OnCreate(self)
     self.template = Find("Template Drone")
     self.hud = {
         card = Find("HUD Card"), title = Find("HUD Title"), tagline = Find("HUD Tagline"),
-        prompt = Find("HUD Prompt"), controls = Find("HUD Controls"),
+        play = Find("HUD Play"), controls = Find("HUD Controls"),
+        sensitivity = Find("HUD Sensitivity"), sensitivityValue = Find("HUD Sensitivity Value"),
         wave = Find("HUD Wave"), drones = Find("HUD Drones"), score = Find("HUD Score"),
         health = Find("HUD Health Value"), bar = Find("HUD Health Bar"), hurt = Find("HUD Hurt"),
         hit = Find("HUD Hit"), points = Find("HUD Points"),
@@ -45,7 +48,8 @@ function OnCreate(self)
     self.messageTimer = 0.0
     self.heartbeat = 0.0
     self.health = 100
-    self.clickHeld = true
+    self.playClicks = self.hud.play:GetClicks()
+    self.hud.sensitivity:SetValue((SENSITIVITY_DEFAULT - SENSITIVITY_MIN) / (SENSITIVITY_MAX - SENSITIVITY_MIN))
 end
 
 function IsPaused(self)
@@ -60,12 +64,19 @@ local function message(self, text, sub, seconds)
     self.messageTimer = seconds
 end
 
-local function showCard(self, title, tagline, prompt, controls)
+local function showCard(self, title, tagline, button, controls)
     self.hud.card:SetVisible(true)
     self.hud.title:SetText(title)
     self.hud.tagline:SetText(tagline)
-    self.hud.prompt:SetText(prompt)
+    self.hud.play:SetText(button)
     self.hud.controls:SetVisible(controls)
+end
+
+-- The slider on the card, read while it is up; the player turns by it at once.
+local function readSensitivity(self)
+    local value = SENSITIVITY_MIN + self.hud.sensitivity:GetValue() * (SENSITIVITY_MAX - SENSITIVITY_MIN)
+    self.hud.sensitivityValue:SetText(string.format("%.2f", value))
+    self.player:Call("SetSensitivity", value)
 end
 
 local function showStatus(self)
@@ -124,7 +135,7 @@ end
 local function resume(self)
     Input.SetCursorLocked(true)
     if not Input.IsCursorLocked() then
-        return -- the window does not have the mouse yet; the next click tries again
+        return -- the window does not have the mouse yet; the next press tries again
     end
     PlaySound("Sounds/ui_click.wav", { volume = 0.6 })
     self.hud.card:SetVisible(false)
@@ -152,8 +163,7 @@ function PlayerDied(self)
     Input.SetCursorLocked(false)
     PlaySound("Sounds/game_over.wav", { volume = 0.8 })
     showCard(self, "YOU DIED", "Wave " .. self.wave .. "   ·   " .. self.kills .. " drones down   ·   score " ..
-        self.score, "CLICK TO TRY AGAIN", false)
-    self.clickHeld = true
+        self.score, "TRY AGAIN", false)
 end
 
 -- Drone.lua
@@ -180,18 +190,17 @@ function ShowHit(self, kill)
 end
 
 function OnUpdate(self, dt)
-    local click = Input.IsMouseButtonPressed(MOUSE_LEFT)
-    local clicked = click and not self.clickHeld
-    self.clickHeld = click
-
     if self.state == "title" or self.state == "dead" or self.state == "paused" then
-        if clicked then
+        readSensitivity(self)
+        local clicks = self.hud.play:GetClicks()
+        if clicks ~= self.playClicks then
+            self.playClicks = clicks
             resume(self)
         end
     elseif self.state == "playing" and not Input.IsCursorLocked() then
         self.state = "paused"
         setPlaying(self, false)
-        showCard(self, "PAUSED", "Wave " .. self.wave .. "   ·   score " .. self.score, "CLICK TO RESUME", true)
+        showCard(self, "PAUSED", "Wave " .. self.wave .. "   ·   score " .. self.score, "RESUME", true)
     end
 
     if self.state == "playing" then

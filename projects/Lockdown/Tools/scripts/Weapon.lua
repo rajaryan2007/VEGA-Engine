@@ -26,47 +26,78 @@ local function key(t, values)
     return k
 end
 
-local PISTOL_CANT = { -0.02, 0.03, 0.02, 0.3, 0.1, -0.45 }
+local function with(values, changes)
+    local out = {}
+    for i, v in ipairs(values) do out[i] = v + (changes[i] or 0) end
+    return out
+end
+
+-- The pistol turned to show its grip to the support hand.
+local PISTOL_CANT = { -0.03, 0.02, 0.0, 0.25, 0.15, -0.5 }
+-- The magazine seating, and the slide going home: each knocks the gun a little.
+local PISTOL_SEAT = with(PISTOL_CANT, { 0, 0.012, 0, 0.06 })
 local PISTOL_RELOAD = {
-    length = 1.55,
+    length = 1.6,
     sound = "Sounds/reload_pistol.wav",
-    gun = { key(0, REST6), key(0.2, PISTOL_CANT), key(1.25, PISTOL_CANT), key(1.55, REST6) },
-    -- Out: the magazine falls free; in: the support hand brings a full one up into the grip.
-    mag = { { 0, 0, 0 }, { 0.06, 0, 0 }, { 0.2, -0.16, 0.02 }, { 0.42, -0.2, 0 }, { 0.58, -0.03, 0 },
-        { 0.62, 0, 0 } },
-    hideMag = { 0.2, 0.42 },
-    -- Down out of sight for the magazine, up with it, then back and forward over the slide.
-    arm = { key(0, REST6), key(0.12, REST6), key(0.32, { -0.04, -0.3, 0.08, -0.3, 0, 0 }),
-        key(0.42, { 0, -0.2, 0, 0, 0, 0 }), key(0.58, { 0, -0.03, 0, 0, 0, 0 }), key(0.68, REST6),
-        key(0.92, REST6), key(1.0, { 0.01, 0.05, 0.05, 0, 0, 0 }), key(1.06, { 0.01, 0.05, 0.1, 0, 0, 0 }),
-        key(1.16, { 0.01, 0.05, 0.05, 0, 0, 0 }), key(1.3, REST6) },
-    slide = { { 0, 0 }, { 0.98, 0 }, { 1.04, 0.035 }, { 1.14, 0.035 }, { 1.17, 0 } },
-    events = { { 0.2, "drop" } },
+    gun = { key(0, REST6), key(0.18, PISTOL_CANT), key(0.6, PISTOL_CANT), key(0.63, PISTOL_SEAT),
+        key(0.72, PISTOL_CANT), key(1.15, PISTOL_CANT), key(1.18, with(PISTOL_CANT, { 0, 0.008, 0.01, 0.05 })),
+        key(1.26, PISTOL_CANT), key(1.6, REST6) },
+    -- Out: the magazine slides free and falls; in: a full one comes up into the grip.
+    mag = { { 0, 0, 0 }, { 0.08, 0, 0 }, { 0.24, -0.22, 0.03 }, { 0.36, -0.22, 0 }, { 0.52, -0.05, 0 },
+        { 0.58, -0.02, 0 }, { 0.62, 0, 0 } },
+    hideMag = { 0.24, 0.36 },
+    -- The support hand lets go and drops away; its other pose, round the new
+    -- magazine's base, rides up with it; then it takes its grip again.
+    arm = { key(0, REST6), key(0.1, REST6), key(0.28, { -0.05, -0.28, 0.06, -0.4, 0, 0 }),
+        key(0.66, { -0.02, -0.06, 0, 0, 0, 0 }), key(0.9, REST6) },
+    hideArm = { 0.28, 0.66 },
+    special = { key(0.28, { 0, -0.34, 0.06, -0.3, 0, 0 }), key(0.36, { 0, -0.22, 0, 0, 0, 0 }),
+        key(0.52, { 0, -0.05, 0, 0, 0, 0 }), key(0.58, { 0, -0.02, 0, 0, 0, 0 }), key(0.62, REST6) },
+    showSpecial = { 0.28, 0.66 },
+    -- The slide is worked and snaps home.
+    slide = { { 0, 0 }, { 0.95, 0 }, { 1.02, 0.035 }, { 1.13, 0.035 }, { 1.16, 0 } },
+    events = { { 0.24, "drop" } },
 }
 
-local RIFLE_CANT = { -0.03, 0.04, 0.06, 0.12, 0.15, -0.35 }
+-- The rifle brought forward and down, turned to show its open action.
+local RIFLE_CANT = { -0.08, 0.05, -0.12, 0.1, 0.45, -0.5 }
 local BOLT_OPEN, BOLT_BACK = 1.3, 0.075
-local function rifleReloadArm()
-    -- Back from the forend to the open action, a push down for each of the five rounds, and back.
-    local at = { -0.06, 0.05, 0.2, 0, 0, 0 }
-    local press = { -0.06, 0.025, 0.2, 0, 0, 0 }
-    local track = { key(0, REST6), key(0.25, REST6), key(0.5, at) }
-    for _, round in ipairs({ 0.6, 0.85, 1.1, 1.35, 1.6 }) do
-        track[#track + 1] = key(round - 0.04, at)
-        track[#track + 1] = key(round, press)
-        track[#track + 1] = key(round + 0.08, at)
+local ROUNDS = { 0.6, 0.85, 1.1, 1.35, 1.6 }
+local function pressTrack()
+    -- The loading hand over the action, a push down for each of the five rounds.
+    local track = { key(0.45, { 0, 0.05, 0.02, 0, 0, 0 }), key(0.55, REST6) }
+    for _, round in ipairs(ROUNDS) do
+        track[#track + 1] = key(round - 0.05, REST6)
+        track[#track + 1] = key(round, { 0, -0.018, 0, 0, 0, 0 })
+        track[#track + 1] = key(round + 0.08, REST6)
     end
-    track[#track + 1] = key(1.72, at)
-    track[#track + 1] = key(1.9, REST6)
+    track[#track + 1] = key(1.75, { 0, 0.05, 0.02, 0, 0, 0 })
+    return track
+end
+local function roundJolts()
+    -- Each round pressed in nudges the rifle down.
+    local track = { key(0, REST6), key(0.3, RIFLE_CANT) }
+    for _, round in ipairs(ROUNDS) do
+        track[#track + 1] = key(round - 0.02, RIFLE_CANT)
+        track[#track + 1] = key(round + 0.03, with(RIFLE_CANT, { 0, -0.006, 0, -0.02 }))
+        track[#track + 1] = key(round + 0.12, RIFLE_CANT)
+    end
+    track[#track + 1] = key(2.15, RIFLE_CANT)
+    track[#track + 1] = key(2.45, REST6)
     return track
 end
 local RIFLE_RELOAD = {
     length = 2.45,
     sound = "Sounds/reload_rifle.wav",
-    gun = { key(0, REST6), key(0.3, RIFLE_CANT), key(2.15, RIFLE_CANT), key(2.45, REST6) },
+    gun = roundJolts(),
     bolt = { { 0, 0, 0 }, { 0.05, 0, 0 }, { 0.12, BOLT_OPEN, 0 }, { 0.27, BOLT_OPEN, BOLT_BACK },
         { 1.86, BOLT_OPEN, BOLT_BACK }, { 1.98, BOLT_OPEN, 0 }, { 2.1, BOLT_OPEN, 0 }, { 2.2, 0, 0 } },
-    arm = rifleReloadArm(),
+    -- The forend hand moves off toward the action; the loading pose takes over there.
+    arm = { key(0, REST6), key(0.25, REST6), key(0.45, { -0.03, 0.03, 0.12, 0, 0, 0 }),
+        key(1.75, { -0.03, 0.03, 0.12, 0, 0, 0 }), key(1.95, REST6) },
+    hideArm = { 0.45, 1.75 },
+    special = pressTrack(),
+    showSpecial = { 0.45, 1.75 },
     events = {},
 }
 
@@ -83,17 +114,17 @@ local BOLT_CYCLE = {
 local WEAPONS = {
     {
         name = "P-38 PISTOL", model = "Pistol", flash = "Pistol Flash", port = "Pistol Port",
-        slide = "Pistol Slide", mag = "Pistol Magazine", arm = "Pistol Arm Left",
+        slide = "Pistol Slide", mag = "Pistol Magazine", arm = "Pistol Arm Left", special = "Pistol Arm Left Mag",
         damage = 34, interval = 0.14, magazine = 8, reserve = 48, reload = PISTOL_RELOAD,
-        hipSpread = 0.012, aimSpread = 0.002, kick = 0.032, range = 150,
+        hipSpread = 0.012, aimSpread = 0.002, moveSpread = 0.03, kick = 0.032, range = 150,
         hip = { 0.1, -0.13, -0.3 }, aim = { 0.0, -0.087, -0.26 }, fov = 74, aimFov = 60, scope = false,
         shot = "Sounds/pistol_shot.wav", casing = 1.0,
     },
     {
         name = "7.62 RIFLE", model = "Rifle", flash = "Rifle Flash", port = "Rifle Port",
-        bolt = "Rifle Bolt", arm = "Rifle Arm Left",
+        bolt = "Rifle Bolt", arm = "Rifle Arm Left", special = "Rifle Arm Left Load",
         damage = 140, interval = 1.1, magazine = 5, reserve = 25, reload = RIFLE_RELOAD, cycle = BOLT_CYCLE,
-        hipSpread = 0.03, aimSpread = 0.0, kick = 0.085, range = 400,
+        hipSpread = 0.03, aimSpread = 0.0, moveSpread = 0.09, kick = 0.085, range = 400,
         hip = { 0.14, -0.17, -0.42 }, aim = { 0.0, -0.12, -0.3 }, fov = 74, aimFov = 18, scope = true,
         shot = "Sounds/rifle_shot.wav", casing = 1.6,
     },
@@ -160,6 +191,10 @@ local function showAmmo(self)
     self.hud.reserve:SetText("/ " .. s.reserve)
 end
 
+local function within(window, t)
+    return window ~= nil and t >= window[1] and t < window[2]
+end
+
 -- Puts every animated part of weapon `s` where an animation says, or at rest without one.
 local function pose(s, anim, t)
     local gun = anim and anim.gun and sample(anim.gun, t) or REST6
@@ -168,11 +203,18 @@ local function pose(s, anim, t)
     local arm = anim and anim.arm and sample(anim.arm, t) or REST6
     s.arm:SetPosition(arm[1], arm[2], arm[3])
     s.arm:SetRotation(arm[4], arm[5], arm[6])
+    s.arm:SetEnabled(not (anim and within(anim.hideArm, t)))
+    local shown = anim ~= nil and within(anim.showSpecial, t)
+    s.special:SetEnabled(shown)
+    if shown then
+        local special = sample(anim.special, t)
+        s.special:SetPosition(special[1], special[2], special[3])
+        s.special:SetRotation(special[4], special[5], special[6])
+    end
     if s.mag then
         local mag = anim and anim.mag and sample(anim.mag, t) or { 0, 0 }
         s.mag:SetPosition(0, mag[1], mag[2])
-        local hide = anim and anim.hideMag
-        s.mag:SetEnabled(not (hide and t >= hide[1] and t < hide[2]))
+        s.mag:SetEnabled(not (anim and within(anim.hideMag, t)))
     end
     if s.bolt then
         local bolt = anim and anim.bolt and sample(anim.bolt, t) or { 0, 0 }
@@ -303,7 +345,9 @@ local function fire(self)
     -- From the eye along the view, spread in the view's plane.
     local eye, forward = self.camera:GetWorldPosition(), self.camera:GetForward()
     local right, up = self.camera:GetRight(), self.camera:GetUp()
-    local spread = lerp(w.hipSpread, w.aimSpread, self.aim)
+    -- Moving throws the aim off, more the faster: stop to shoot straight.
+    local speed = self.player:Call("GetSpeed") or 0
+    local spread = lerp(w.hipSpread, w.aimSpread, self.aim) + w.moveSpread * math.min(1.0, speed / 6.4)
     local sx, sy = (math.random() * 2 - 1) * spread, (math.random() * 2 - 1) * spread
     local dir = Vec3(forward.x + right.x * sx + up.x * sy, forward.y + right.y * sx + up.y * sy,
         forward.z + right.z * sx + up.z * sy)
@@ -349,7 +393,7 @@ function OnCreate(self)
     self.state = {}
     for i, w in ipairs(WEAPONS) do
         local s = { rounds = w.magazine, reserve = w.reserve, entity = Find(w.model), flash = Find(w.flash),
-            port = Find(w.port), arm = Find(w.arm), animOffset = REST6 }
+            port = Find(w.port), arm = Find(w.arm), special = Find(w.special), animOffset = REST6 }
         s.slide = w.slide and Find(w.slide) or nil
         s.mag = w.mag and Find(w.mag) or nil
         s.bolt = w.bolt and Find(w.bolt) or nil
@@ -496,7 +540,7 @@ function OnUpdate(self, dt)
     self.sway.y = approach(self.sway.y, math.max(-1, math.min(1, dy * 0.01)) * 0.02 * steady, 10.0, dt)
     local speed, grounded = self.player:Call("GetSpeed")
     self.walk = self.walk + (speed or 0) * dt * 2.2
-    local walkAmount = grounded and math.min(1.0, (speed or 0) / 4.3) * steady or 0.0
+    local walkAmount = grounded and math.min(1.0, (speed or 0) / 6.4) * steady or 0.0
     local bobX = math.sin(self.walk) * 0.012 * walkAmount
     local bobY = -math.abs(math.cos(self.walk)) * 0.01 * walkAmount
 

@@ -8,3 +8,4 @@ Project:
     Height: 900
     Mode: Windowed
     VSync: true
+    RenderScale: 0.85

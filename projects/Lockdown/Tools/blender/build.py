@@ -252,6 +252,31 @@ def build_yard():
     export(col, "Yard")
 
 
+# ── props ────────────────────────────────────────────────────────────────────
+
+# Triangles a prop keeps. Poly Haven's are made for close-ups (a road barrier is
+# 24k); across a yard on an integrated GPU every one of them is drawn four times
+# a frame (depth, colour, two shadow cascades), and the normal maps keep the
+# detail the triangles lose.
+PROP_TRIANGLES = 2500
+
+
+def build_props():
+    assets = sorted({p.asset for p in layout.PROPS} | {"rollershutter_door"})
+    for asset in assets:
+        before = set(bpy.data.objects)
+        bpy.ops.import_scene.gltf(filepath=os.path.join(PH, asset, asset + ".gltf"))
+        meshes = [o for o in set(bpy.data.objects) - before if o.type == "MESH"]
+        triangles = sum(sum(len(p.vertices) - 2 for p in o.data.polygons) for o in meshes)
+        if triangles > PROP_TRIANGLES:
+            for o in meshes:
+                decimate = o.modifiers.new("budget", "DECIMATE")
+                decimate.ratio = PROP_TRIANGLES / triangles
+        col = collection(asset)
+        move_to(list(set(bpy.data.objects) - before), col)
+        export(col, asset)
+
+
 # ── the drone ────────────────────────────────────────────────────────────────
 
 ROTOR_OFFSET = 0.42  # from the hull's centre along each diagonal, also in the scene generator
@@ -372,8 +397,8 @@ def build_weapons():
     centre_on_bore(bolt)
     export(col, "RifleBolt", extras=True)
 
-    build_arms("Pistol", PISTOL_HIP, PISTOL_GRIP)
-    build_arms("Rifle", RIFLE_HIP, RIFLE_GRIP)
+    build_arms("Pistol", PISTOL_HIP, PISTOL_GRIP, {"ArmLeftMag": PISTOL_MAG_HAND})
+    build_arms("Rifle", RIFLE_HIP, RIFLE_GRIP, {"ArmLeftLoad": RIFLE_LOAD_HAND})
 
 
 def centre_on_bore(bolt):
@@ -427,6 +452,17 @@ RIFLE_GRIP = {
            "f_pinky.01": (46, 0, 0), "thumb.01": (40, 0, 0)}),
 }
 
+# The support hand's other poses, swapped in by the reloads (Tools/scripts/Weapon.lua).
+# Round a seated magazine's base, palm up: the reload moves it with the magazine.
+PISTOL_MAG_HAND = ((-0.005, -0.1, -0.068), (0.1, 1, 0.35), (0, -0.35, 1),
+                   {"f_index.01": (45, 0, 0), "f_middle.01": (48, 0, 0), "f_ring.01": (50, 0, 0),
+                    "f_pinky.01": (52, 0, 0), "thumb.01": (40, 0, 0)})
+# Up the receiver's left side and over the open action, pressing rounds in. The
+# forearm hangs below the rifle: from above, it would fill the camera.
+RIFLE_LOAD_HAND = ((-0.075, -0.2, -0.07), (0.35, 0.15, 1), (1, 0, -0.2),
+                   {"f_index.01": (55, 0, 0), "f_middle.01": (58, 0, 0), "f_ring.01": (60, 0, 0),
+                    "f_pinky.01": (62, 0, 0), "thumb.01": (10, 0, 0)})
+
 ARMS_RIG = os.path.join(PH, "fps_arms", "FPS ARMS RIG 1.blend")
 # The rig is modelled in MakeHuman's decimetres, scaled down a little more to
 # fit a 1.8 m player. Its own camera, the eye the arms were made for, is this
@@ -445,29 +481,29 @@ def frame(forward, side):
 
 SLEEVE_BONES = ("clavicle", "deltoid", "upper_arm", "forearm")
 SLEEVE_THICKNESS = 0.006
+GLOVE_THICKNESS = 0.0015
 
 
 def dress(mesh, body):
-    """A jacket sleeve down to the wrist: the arm's faces take the sleeve material and stand a few
-    millimetres proud of the skin, so the cuff is a step at the wrist rather than a painted line."""
+    """A jacket sleeve down to the wrist and a glove on the hand. The sleeve stands a few
+    millimetres proud of the arm, so the cuff is a step at the wrist rather than a painted
+    line; the glove thickens the fingers a little, as leather does."""
     sleeve_groups = {g.index for g in body.vertex_groups if g.name.split(".")[0] in SLEEVE_BONES}
     covered = []
     for v in body.data.vertices:
         weight = sum(g.weight for g in v.groups if g.group in sleeve_groups)
         covered.append(weight > 0.5)
     for v, on in zip(mesh.vertices, covered):
-        if on:
-            v.co += v.normal * (SLEEVE_THICKNESS / ARMS_SCALE)  # the mesh is still in the rig's units
+        # The mesh is still in the rig's units.
+        v.co += v.normal * ((SLEEVE_THICKNESS if on else GLOVE_THICKNESS) / ARMS_SCALE)
     for poly in mesh.polygons:
-        if sum(covered[i] for i in poly.vertices) * 2 > len(poly.vertices):
-            poly.material_index = 1
+        poly.material_index = 1 if sum(covered[i] for i in poly.vertices) * 2 > len(poly.vertices) else 0
 
 
-def build_arms(name, hip, grip):
-    """The arms rig, posed holding a weapon at `hip`, baked to a mesh in the weapon's own space."""
+def load_arms(col):
+    """The arms rig in collection `col`, scaled and placed so its eye is the game camera's."""
     with bpy.data.libraries.load(ARMS_RIG) as (_, data):
         data.objects = ["caucasian_male_1", "caucasian_male_1:Body"]
-    col = collection(name)
     rig, body = data.objects
     for o in (rig, body):
         col.objects.link(o)
@@ -476,44 +512,58 @@ def build_arms(name, hip, grip):
     rig.scale = (ARMS_SCALE,) * 3
     rig.location = -ARMS_EYE * ARMS_SCALE
     bpy.context.view_layer.update()
+    return rig, body
 
-    weapon = to_blender(hip)
+
+def pose_hand(rig, weapon, side, hand):
+    """Puts one hand (wrist, finger direction, palm direction, finger bends) on a weapon at `weapon`."""
+    wrist, fingers, palm, bends = hand
     pose = rig.pose.bones
     turn = rig.matrix_world.to_3x3().normalized()
-    for side, (wrist, fingers, palm, bends) in grip.items():
-        control = pose[f"hand.{side}.control"]
-        rest = turn @ control.bone.matrix_local.to_3x3()
-        # The hand's own axes at rest: along its bone, and the way its middle finger curls.
-        along = turn @ pose[f"hand.{side}"].bone.matrix_local.to_3x3() @ Vector((0, 1, 0))
-        curl = turn @ pose[f"f_middle.01.{side}"].bone.matrix_local.to_3x3() @ Vector((0, 0, 1))
-        delta = frame(fingers, palm) @ frame(along, curl).inverted()
-        world = Matrix.Translation(weapon + Vector(wrist)) @ (delta @ rest).to_4x4()
-        control.matrix = rig.matrix_world.inverted() @ world
-        for bone, angles in bends.items():
-            b = pose[f"{bone}.{side}"]
-            b.rotation_mode = "XYZ"
-            b.rotation_euler = [math.radians(a) for a in angles]
-        bpy.context.view_layer.update()
+    control = pose[f"hand.{side}.control"]
+    rest = turn @ control.bone.matrix_local.to_3x3()
+    # The hand's own axes at rest: along its bone, and the way its middle finger curls.
+    along = turn @ pose[f"hand.{side}"].bone.matrix_local.to_3x3() @ Vector((0, 1, 0))
+    curl = turn @ pose[f"f_middle.01.{side}"].bone.matrix_local.to_3x3() @ Vector((0, 0, 1))
+    delta = frame(fingers, palm) @ frame(along, curl).inverted()
+    world = Matrix.Translation(weapon + Vector(wrist)) @ (delta @ rest).to_4x4()
+    control.matrix = rig.matrix_world.inverted() @ world
+    for bone in ("f_index.01", "f_middle.01", "f_ring.01", "f_pinky.01", "thumb.01"):
+        b = pose[f"{bone}.{side}"]
+        b.rotation_mode = "XYZ"
+        b.rotation_euler = [math.radians(a) for a in bends.get(bone, (0, 0, 0))]
+    bpy.context.view_layer.update()
 
-    skin, bsdf = principled("Skin")
-    if bsdf is not None:
-        tex = skin.node_tree.nodes.new("ShaderNodeTexImage")
-        tex.image = image(os.path.join(PH, "fps_arms", "new_diff.png"))
-        skin.node_tree.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
-        bsdf.inputs["Roughness"].default_value = 0.55
-    sleeve = flat("Sleeve", (0.07, 0.075, 0.06), roughness=0.92)
-    baked = bpy.data.meshes.new_from_object(body.evaluated_get(bpy.context.evaluated_depsgraph_get()))
-    baked.materials.clear()
-    baked.materials.append(skin)
-    baked.materials.append(sleeve)
-    dress(baked, body)
-    # Each arm a model of its own: the support hand leaves the weapon on a reload.
-    for side, label in (("R", "ArmRight"), ("L", "ArmLeft")):
-        arm = bpy.data.objects.new(name + label, one_side(baked, body, side))
+
+def build_arms(name, hip, grip, left_poses):
+    """The arms posed on a weapon held at `hip`, baked into the weapon's own space: each arm a
+    model (the support hand leaves the weapon on a reload), and a left arm for each extra pose."""
+    col = collection(name + " Rig")
+    rig, body = load_arms(col)
+    weapon = to_blender(hip)
+    # Tan leather: a darker glove reads as a black blob in the shade the player mostly stands in.
+    glove = flat("Glove", (0.2, 0.15, 0.1), roughness=0.6)
+    sleeve = flat("Sleeve", (0.12, 0.13, 0.1), roughness=0.92)
+
+    def bake(side, label):
+        mesh = bpy.data.meshes.new_from_object(body.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+        mesh.materials.clear()
+        mesh.materials.append(glove)
+        mesh.materials.append(sleeve)
+        dress(mesh, body)
+        arm = bpy.data.objects.new(name + label, one_side(mesh, body, side))
         arm.matrix_world = Matrix.Translation(-weapon) @ body.matrix_world
-        col = collection(name + label)
-        col.objects.link(arm)
-        export(col, name + label)
+        out = collection(name + label)
+        out.objects.link(arm)
+        export(out, name + label)
+
+    for side, hand in grip.items():
+        pose_hand(rig, weapon, side, hand)
+    bake("R", "ArmRight")
+    bake("L", "ArmLeft")
+    for label, hand in left_poses.items():
+        pose_hand(rig, weapon, "L", hand)
+        bake("L", label)
     for o in (body, rig):
         bpy.data.objects.remove(o, do_unlink=True)
 
@@ -611,6 +661,7 @@ def build_effects():
 
 def main():
     reset()
+    build_props()
     build_yard()
     build_drone()
     build_weapons()

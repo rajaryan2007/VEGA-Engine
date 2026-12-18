@@ -1,22 +1,27 @@
--- The player: a capsule that walks, sprints and jumps, and the camera on top of it.
+-- The player: a capsule that runs, walks and jumps, and the camera on top of it.
 --
 -- The capsule's rotation is locked; the camera child carries both the look
 -- yaw and pitch. Movement sets the horizontal velocity toward what the keys ask
 -- for and leaves the vertical one to gravity, so walls and slopes are the
--- physics engine's business. Game.lua switches the player on and off.
+-- physics engine's business. As in a tactical shooter, the default pace is a
+-- run, and Shift walks: slower, quiet, and steadier to shoot from.
+-- Game.lua switches the player on and off and sets the mouse sensitivity.
 
 local KEY_W, KEY_A, KEY_S, KEY_D = 87, 65, 83, 68
 local KEY_SPACE, KEY_SHIFT = 32, 340
 
-local WALK_SPEED = 4.3
-local SPRINT_SPEED = 7.2
-local JUMP_SPEED = 5.0
-local GROUND_ACCEL = 14.0
-local AIR_ACCEL = 2.5
-local LOOK_SENSITIVITY = 0.0022 -- radians per pixel of mouse travel
+local RUN_SPEED = 6.4
+local WALK_SPEED = 2.9
+local JUMP_SPEED = 4.7
+local GROUND_ACCEL = 22.0 -- snappy: full speed, and a stop, in a few frames
+local AIR_ACCEL = 3.5
+-- Mouse sensitivity in Counter-Strike's units, 0.022 degrees of turn per
+-- count times the setting, so a player's number carries over (a Valorant
+-- setting is the same turn at 3.18 times less).
+local DEGREES_PER_COUNT = 0.022
 local EYE_HEIGHT = 0.72 -- camera above the capsule's centre
 local FEET = 0.9 -- capsule's centre to the soles
-local STRIDE = 2.1 -- metres between footsteps at a walk
+local STRIDE = 2.6 -- metres between footsteps at a run
 local MAX_HEALTH = 100
 local REGEN_DELAY = 5.0
 local REGEN_RATE = 6.0 -- health a second, once REGEN_DELAY has passed without a hit
@@ -33,6 +38,7 @@ function OnCreate(self)
     self.yaw, self.pitch = 0.0, 0.0
     self.kick, self.kickYaw = 0.0, 0.0
     self.lookScale = 1.0
+    self.sensitivity = 1.0 -- Game.lua sets it from the card's slider before play starts
     self.active = false
     self.health = MAX_HEALTH
     self.sinceHit = 0.0
@@ -62,6 +68,11 @@ end
 function Kick(self, up, side)
     self.kick = self.kick + up
     self.kickYaw = self.kickYaw + side
+end
+
+-- Game.lua: the setting on the pause card.
+function SetSensitivity(self, sensitivity)
+    self.sensitivity = sensitivity
 end
 
 -- Weapon.lua: aiming down sights slows the look so the target does not jump.
@@ -129,19 +140,20 @@ function OnUpdate(self, dt)
     self.grounded = grounded
     self.fallSpeed = v.y
 
-    local tx, tz, sprinting = 0.0, 0.0, false
+    local tx, tz, walking = 0.0, 0.0, false
     if self.active then
         local dx, dy = Input.GetMouseDelta()
         if Input.IsCursorLocked() then
-            self.yaw = self.yaw - dx * LOOK_SENSITIVITY * self.lookScale
-            self.pitch = clamp(self.pitch - dy * LOOK_SENSITIVITY * self.lookScale, -1.5, 1.5)
+            local turn = math.rad(DEGREES_PER_COUNT * self.sensitivity) * self.lookScale
+            self.yaw = self.yaw - dx * turn
+            self.pitch = clamp(self.pitch - dy * turn, -1.5, 1.5)
         end
 
         local forward, right = moveInput()
         local length = math.sqrt(forward * forward + right * right)
         if length > 0 then
-            sprinting = forward > 0 and Input.IsKeyPressed(KEY_SHIFT)
-            local speed = (sprinting and SPRINT_SPEED or WALK_SPEED) / length
+            walking = Input.IsKeyPressed(KEY_SHIFT)
+            local speed = (walking and WALK_SPEED or RUN_SPEED) / length
             local s, c = math.sin(self.yaw), math.cos(self.yaw)
             -- The camera looks along -Z turned by yaw: forward (-sin, -cos), right (cos, -sin).
             tx = (-s * forward + c * right) * speed
@@ -163,10 +175,10 @@ function OnUpdate(self, dt)
     local speed = math.sqrt(v.x * v.x + v.z * v.z)
     if grounded and speed > 0.5 then
         self.stride = self.stride + speed * dt
-        local stride = sprinting and STRIDE * 1.25 or STRIDE
-        if self.stride >= stride then
-            self.stride = self.stride - stride
-            footstep(self, sprinting and 0.55 or 0.4)
+        if self.stride >= STRIDE then
+            self.stride = self.stride - STRIDE
+            -- Walking is near silent: the point of walking.
+            footstep(self, walking and 0.08 or 0.45)
         end
         self.bob = self.bob + speed * dt * (math.pi / STRIDE)
     else
@@ -185,9 +197,9 @@ function OnUpdate(self, dt)
 
     self.kick = approach(self.kick, 0.0, 9.0, dt)
     self.kickYaw = approach(self.kickYaw, 0.0, 9.0, dt)
-    local bobAmount = grounded and math.min(1.0, speed / WALK_SPEED) or 0.0
-    local bobY = math.abs(math.sin(self.bob)) * 0.045 * bobAmount
-    local bobRoll = math.sin(self.bob) * 0.006 * bobAmount
+    local bobAmount = grounded and math.min(1.0, speed / RUN_SPEED) or 0.0
+    local bobY = math.abs(math.sin(self.bob)) * 0.018 * bobAmount
+    local bobRoll = math.sin(self.bob) * 0.003 * bobAmount
     -- Dead: the view sinks to the ground and rolls over.
     self.camera:SetPosition(0, EYE_HEIGHT + bobY - self.deathTilt * 1.2, 0)
     self.camera:SetRotation(self.pitch + self.kick - self.deathTilt * 0.4, self.yaw + self.kickYaw,

@@ -9,7 +9,7 @@ sound, and drones that circle the player, fire in bursts and blow apart.
 
 `Assets/` is not in git (about 220 MB). Build it, then open the project in the
 editor and press Play, or run it with `UHE_RUNTIME -project projects/Lockdown`.
-The fetch needs `7z` for the arms' archive, and the build Blender 4 or later:
+The fetch needs `7z` for the arms' archive; the build was made with Blender 5.3:
 
 ```bash
 python3 projects/Lockdown/Tools/fetch_assets.py                                    # Poly Haven downloads, once

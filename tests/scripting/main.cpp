@@ -779,6 +779,7 @@ function OnUpdate(self, dt)
     local dx, dy = Input.GetMouseDelta()
     Input.SetCursorLocked(true)
     put(sound, dx, dy, Input.GetMouseWheel(), Input.IsCursorLocked())
+    put(vec(gun:GetWorldPosition()))
     Find("Report"):SetText(table.concat(out, " "))
 end
 )");
@@ -799,9 +800,11 @@ end
         scene->CreateEntity("Camera").AddComponent<CameraComponent>();
         // Turned a quarter each: the gun faces back along +Z only through its parent.
         Entity body = scene->CreateEntity("Body");
+        body.GetComponent<TransformComponent>().Translation = {0.0f, 2.0f, 0.0f};
         body.GetComponent<TransformComponent>().Rotation = {0.0f, glm::half_pi<float>(), 0.0f};
         Entity gun = scene->CreateEntity("Gun");
         scene->ReparentEntity(gun, body);
+        gun.GetComponent<TransformComponent>().Translation = {1.0f, 0.0f, 0.0f};
         gun.GetComponent<TransformComponent>().Rotation = {0.0f, glm::half_pi<float>(), 0.0f};
         Entity player = SpawnScripted(*scene, "Game", game);
         player.AddComponent<AudioSourceComponent>().SoundPath = "Sounds/step.wav";
@@ -841,7 +844,8 @@ end
         check(at(28) == "nil" && at(29) == "nil", "a ray that hits nothing, or only the ignored entity, is nil");
         check(at(30) == "nil" && at(31) == "0.0" && at(32) == "0.0" && at(33) == "0.0" && at(34) == "false",
               "with no window or audio device, sound is nil and the mouse reads still and unlocked");
-        check(got.size() == 35, "the script reported every value");
+        check(at(35) == "0.00,2.00,-1.00", "a child's world position goes through its parent's turn");
+        check(got.size() == 36, "the script reported every value");
 
         const auto& lampLight = lamp.GetComponent<PointLightComponent>();
         check(lampLight.Intensity == 5.0f && lampLight.Color == glm::vec3(1.0f, 0.5f, 0.0f),

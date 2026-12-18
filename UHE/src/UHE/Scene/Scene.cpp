@@ -1315,6 +1315,19 @@ void Scene::UpdateAudioSources(Timestep, bool runtime)
             audio.RuntimePlaying = false;
         }
 
+        // A hidden entity is silent, a template kept for Instantiate included;
+        // shown again, an autoplaying source starts over.
+        if (!IsEntityActive(entity))
+        {
+            if (audio.RuntimeHandle != 0)
+                Audio::AudioEngine::Stop(audio.RuntimeHandle);
+            audio.RuntimeHandle = 0;
+            audio.RuntimePlaying = false;
+            audio.RuntimeAutoStarted = false;
+            audio.PlayRequested = false;
+            continue;
+        }
+
         auto startVoice = [&]()
         {
             if (audio.SoundPath.empty())

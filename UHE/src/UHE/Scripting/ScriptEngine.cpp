@@ -1816,6 +1816,17 @@ void BindApi(ScriptEngine::Impl& impl)
     methods.set_function("GetForward", [worldAxis](sol::table self) { return worldAxis(self, 2, -1.0f); });
     methods.set_function("GetRight", [worldAxis](sol::table self) { return worldAxis(self, 0, 1.0f); });
     methods.set_function("GetUp", [worldAxis](sol::table self) { return worldAxis(self, 1, 1.0f); });
+    // Where the entity is in the world: GetPosition is relative to the parent.
+    methods.set_function("GetWorldPosition",
+                         [&impl](sol::table self) -> sol::object
+                         {
+                             Scene* scene = nullptr;
+                             entt::entity handle = entt::null;
+                             if (!ResolveEntity(impl, self, scene, handle))
+                                 return sol::nil;
+                             const glm::mat4 world = scene->GetWorldSpaceTransformMatrix(Entity{handle, scene});
+                             return sol::make_object(self.lua_state(), ToVec3(glm::vec3(world[3])));
+                         });
 
     impl.EntityMethods = methods;
 

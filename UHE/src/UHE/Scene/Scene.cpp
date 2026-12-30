@@ -1225,7 +1225,9 @@ void Scene::OnUpdateEditorSimulation(Timestep ts)
     // Lua scripts run alongside the native ones, on the same step. The poll
     // before it is what makes an edit on disk show up without a restart.
     ScriptEngine::Get().Tick(*this);
+    ScriptEngine::Get().BeginFrame();
     ScriptEngine::Get().Update(*this, ts);
+    ScriptEngine::Get().Frame(*this, ts);
 
     StepAnimators(ts);
     UpdateAudioSources(ts, false);
@@ -1801,6 +1803,7 @@ void Scene::OnUpdateRuntimeSimulation(Timestep frame)
 {
     UHE_PROFILE_FUNCTION();
     BeginRuntimeFrame();
+    ScriptEngine::Get().BeginFrame();
 
     // Issue #49: the simulation advances in fixed ticks, however long this
     // frame took. A slow frame runs several; a fast one may run none.
@@ -1811,6 +1814,9 @@ void Scene::OnUpdateRuntimeSimulation(Timestep frame)
     }
     m_InterpolateRender = true;
 
+    // Place the camera before the listener follows it. Explicit AdvanceTicks
+    // batches have no display frame and must not depend on batch size.
+    ScriptEngine::Get().Frame(*this, frame);
     EndRuntimeFrame(frame);
 }
 
@@ -1840,8 +1846,7 @@ void Scene::BeginRuntimeFrame()
 
 void Scene::EndRuntimeFrame(Timestep elapsed)
 {
-    // Presentation runs on the render delta: animation playback and audio
-    // follow wall-clock time, and neither feeds back into the simulation.
+    // Animation playback and audio follow elapsed time, not the fixed step.
     StepAnimators(elapsed);
     StepSequences(elapsed);
     UpdateAudioSources(elapsed, true);

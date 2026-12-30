@@ -18,6 +18,7 @@
 #include "UHE/Scene/Components.h"
 #include "UHE/Scene/Entity.h"
 #include "UHE/Scene/Scene.h"
+#include "UHE/Scripting/MouseMotion.h"
 
 // sol2 is a large template library: it is included here and nowhere else, so no
 // engine header and no other translation unit pays for it.
@@ -67,6 +68,7 @@ struct ScriptEngine::Impl
         sol::environment Env;
         sol::protected_function OnCreate;
         sol::protected_function OnUpdate;
+        sol::protected_function OnFrame; ///< once per rendered frame, after its steps
         sol::protected_function OnDestroy;
         sol::protected_function OnClick;         ///< game UI: the entity's button was clicked
         sol::protected_function OnSequenceEvent; ///< the entity's sequence passed an event key
@@ -112,6 +114,19 @@ struct ScriptEngine::Impl
     /// The scene the running instance belongs to: `Spawn` and `Find` are called
     /// from a script, and a script only exists inside a scene.
     Scene* ActiveScene = nullptr;
+
+    MouseMotion Motion;
+    bool InFrameHook = false;
+    const MouseMotion::Sample& Mouse() const { return InFrameHook ? Motion.Frame : Motion.Tick; }
+
+    // Hooks may spawn or destroy entities. The update and frame phases never
+    // nest, so both can snapshot into the same storage without allocating.
+    std::vector<entt::entity> ScriptEntities;
+    void Snapshot(Scene& scene)
+    {
+        auto view = scene.GetRegistry().view<ScriptComponent>();
+        ScriptEntities.assign(view.begin(), view.end());
+    }
 };
 
 namespace
@@ -619,6 +634,7 @@ bool LoadInstance(ScriptEngine::Impl& impl, ScriptEngine::Impl::Instance& instan
     instance.Env = env;
     instance.OnCreate = HookOf(impl, env, "OnCreate");
     instance.OnUpdate = HookOf(impl, env, "OnUpdate");
+    instance.OnFrame = HookOf(impl, env, "OnFrame");
     instance.OnDestroy = HookOf(impl, env, "OnDestroy");
     instance.OnClick = HookOf(impl, env, "OnClick");
     instance.OnSequenceEvent = HookOf(impl, env, "OnSequenceEvent");
@@ -858,16 +874,15 @@ void BindApi(ScriptEngine::Impl& impl)
                            return Vec3{x, y, 0.0f};
                        });
     // Mouse look. Without a window, or while the game does not have the mouse
-    // (the editor's viewport is not focused), the deltas are zero.
+    // (the editor's viewport is not focused), the deltas are zero. A step reads
+    // the motion since the previous step, OnFrame the frame's.
     input.set_function("GetMouseDelta",
-                       []() -> std::tuple<float, float>
+                       [&impl]() -> std::tuple<float, float>
                        {
-                           if (!Input::HasWindow())
-                               return {0.0f, 0.0f};
-                           const auto [x, y] = Input::GetMouseDelta();
-                           return {x, y};
+                           const auto& motion = impl.Mouse();
+                           return {motion.X, motion.Y};
                        });
-    input.set_function("GetMouseWheel", [] { return Input::HasWindow() ? Input::GetMouseWheelDelta() : 0.0f; });
+    input.set_function("GetMouseWheel", [&impl] { return impl.Mouse().Wheel; });
     input.set_function("SetCursorLocked",
                        [](bool locked)
                        {
@@ -1661,6 +1676,24 @@ void BindApi(ScriptEngine::Impl& impl)
                              anim.IsPlaying = true;
                          });
 
+    // A script driving a clip from its own clock must not also advance it by
+    // the frame delta in Scene::StepAnimators. Graphs own their clock instead.
+    methods.set_function("SeekAnimation",
+                         [&impl](sol::table self, float seconds)
+                         {
+                             Scene* scene = nullptr;
+                             entt::entity handle = entt::null;
+                             if (!ResolveEntity(impl, self, scene, handle) || !std::isfinite(seconds))
+                                 return false;
+                             auto* anim = scene->GetRegistry().try_get<AnimatorComponent>(handle);
+                             if (!anim || !anim->Animator || !anim->Animator->HasAnimation() ||
+                                 (anim->Graph.Enabled && !anim->Graph.States.empty()))
+                                 return false;
+                             anim->Animator->Seek(seconds);
+                             anim->IsPlaying = false;
+                             return true;
+                         });
+
     // ── calling another entity's script ─────────────────────────────────────
     // `other:Call("TakeDamage", 10)` runs TakeDamage(otherSelf, 10) from the
     // other script's own globals, protected like a hook: a failure disables
@@ -2081,6 +2114,14 @@ void ScriptEngine::OnSceneStart(Scene& scene)
     }
 }
 
+void ScriptEngine::BeginFrame()
+{
+    if (!m_Impl->Initialized || !Input::HasWindow())
+        return;
+    const auto [x, y] = Input::GetMouseDelta();
+    m_Impl->Motion.BeginFrame({x, y, Input::GetMouseWheelDelta()}, Input::HasGameFocus(), Input::IsCursorLocked());
+}
+
 void ScriptEngine::Update(Scene& scene, Timestep ts)
 {
     if (!m_Impl->Initialized)
@@ -2088,19 +2129,10 @@ void ScriptEngine::Update(Scene& scene, Timestep ts)
         return;
     }
 
+    m_Impl->Motion.BeginTick();
     m_Impl->ActiveScene = &scene;
-
-    // A snapshot: a script may spawn or destroy entities while this runs, and an
-    // entt view must not be iterated across either.
-    std::vector<entt::entity> entities;
-    auto view = scene.GetRegistry().view<ScriptComponent>();
-    entities.reserve(view.size());
-    for (const entt::entity handle : view)
-    {
-        entities.push_back(handle);
-    }
-
-    for (const entt::entity handle : entities)
+    m_Impl->Snapshot(scene);
+    for (const entt::entity handle : m_Impl->ScriptEntities)
     {
         if (!scene.GetRegistry().valid(handle))
         {
@@ -2140,6 +2172,36 @@ void ScriptEngine::Update(Scene& scene, Timestep ts)
                             ReportFailure(*m_Impl, DescribeEntity(scene, handle) + " OnUpdate", result));
             }
         }
+    }
+}
+
+void ScriptEngine::Frame(Scene& scene, Timestep ts)
+{
+    if (!m_Impl->Initialized)
+        return;
+    m_Impl->ActiveScene = &scene;
+    m_Impl->Snapshot(scene);
+    for (const entt::entity handle : m_Impl->ScriptEntities)
+    {
+        // An earlier OnFrame may have destroyed this entity or its script.
+        const auto* component = scene.GetRegistry().try_get<ScriptComponent>(handle);
+        if (component == nullptr || !component->Enabled)
+            continue;
+        const auto it = m_Impl->Instances.find(component->RuntimeIndex);
+        if (it == m_Impl->Instances.end())
+            continue;
+        Impl::Instance& instance = it->second;
+        // Only what a step has started: OnCreate always runs before the first OnFrame.
+        if (instance.Dead || instance.Errored || !instance.Started || instance.Scene_ != &scene ||
+            !instance.OnFrame.valid() || !scene.IsEntityActive(Entity{handle, &scene}))
+            continue;
+
+        HookScope scope(*m_Impl);
+        m_Impl->InFrameHook = true;
+        sol::protected_function_result result = instance.OnFrame(instance.Self, ts.GetSeconds());
+        m_Impl->InFrameHook = false;
+        if (!result.valid())
+            MarkErrored(*m_Impl, instance, ReportFailure(*m_Impl, DescribeEntity(scene, handle) + " OnFrame", result));
     }
 }
 
@@ -2238,6 +2300,7 @@ void ScriptEngine::OnSceneStop(Scene& scene)
     if (m_Impl->ActiveScene == &scene)
     {
         m_Impl->ActiveScene = nullptr;
+        m_Impl->Motion = {};
     }
 }
 

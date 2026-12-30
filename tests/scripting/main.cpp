@@ -27,10 +27,12 @@
 #include <vector>
 #include "UHE/AssetsManager/Project.h"
 #include "UHE/Physics/PhysicsSystem3D.h"
+#include "UHE/Renderer3D/Animator.h"
 #include "UHE/Scene/Components.h"
 #include "UHE/Scene/Entity.h"
 #include "UHE/Scene/Scene.h"
 #include "UHE/Scene/SceneSerializer.h"
+#include "UHE/Scripting/MouseMotion.h"
 #include "UHE/Scripting/ScriptEngine.h"
 #include "UHE/Sim/SimSession.h"
 
@@ -240,6 +242,104 @@ function OnUpdate(self, dt) end
         check(std::abs(markerAfter.y - (markerBefore.y + 1.0f)) < 1e-4f, "OnDestroy ran when the entity was destroyed");
         check(engine.InstanceCount() == 1, "the destroyed entity's instance was released");
         check(HasEntity(scene, "Lookup"), "the scene still has its other entities");
+    }
+
+    section("mouse motion across frames and ticks");
+    {
+        MouseMotion mouse;
+        mouse.BeginFrame({4, -1, 1}, true, true);
+        mouse.BeginFrame({3, 2, 0}, true, true);
+        mouse.BeginTick();
+        check(mouse.Tick.X == 7 && mouse.Tick.Y == 1 && mouse.Tick.Wheel == 1,
+              "the next tick includes movement from a frame without a tick");
+        mouse.BeginTick();
+        check(mouse.Tick.X == 0 && mouse.Tick.Y == 0 && mouse.Tick.Wheel == 0 && mouse.Frame.X == 3,
+              "a second tick cannot double a turn or a wheel notch; frame input is independent");
+        mouse.BeginFrame({5, 6, 1}, true, true);
+        mouse.BeginFrame({}, false, false);
+        mouse.BeginFrame({9, 0, 0}, true, false);
+        mouse.BeginFrame({}, true, true);
+        mouse.BeginTick();
+        check(mouse.Tick.X == 0 && mouse.Tick.Y == 0 && mouse.Tick.Wheel == 0,
+              "focus loss and locking discard pending menu motion");
+    }
+
+    section("OnFrame");
+    {
+        const std::string script = WriteScript("frame.lua", R"(
+function OnCreate(self)
+    self.steps, self.frames, self.time = 0, 0, 0
+end
+
+function OnUpdate(self, dt)
+    self.steps = self.steps + 1
+end
+
+function OnFrame(self, dt)
+    self.frames = self.frames + 1
+    self.time = self.time + dt
+    self:SetPosition(self.frames, self.steps, self.time)
+end
+)");
+        Scene scene;
+        SpawnScripted(scene, "Framed", script);
+        SpawnScripted(scene, "Broken", WriteScript("frame_error.lua", R"(
+function OnFrame(self, dt) error("frame hook failed") end
+)"));
+        const u32 erroredBefore = engine.ErroredInstanceCount();
+        Start(scene);
+        // Ticks of 0.25 s under frames of 0.125, 0.5 and 0.125 s: none, two, then one.
+        scene.GetSimulationClock().SetFixedStep(0.25);
+        for (const float frame : {0.125f, 0.5f, 0.125f})
+            scene.OnUpdateRuntimeSimulation(Timestep(frame));
+        const glm::vec3 seen = PositionOf(scene, "Framed");
+        check(seen.x == 3.0f, "OnFrame runs once a frame, a frame with no step included");
+        check(seen.y == 3.0f, "after the frame's steps");
+        check(std::abs(seen.z - 0.75f) < 1e-6f, "with the frame's time, not the step's");
+        check(engine.ErroredInstanceCount() == erroredBefore + 1,
+              "a failing OnFrame disables its instance and the frame goes on");
+        scene.AdvanceTicks(2);
+        check(PositionOf(scene, "Framed").x == 3.0f, "explicit tick batches do not create display frames");
+        ScriptEngine::Get().OnSceneStop(scene);
+    }
+
+    section("script-driven animation clock");
+    {
+        Scene scene;
+        Entity actor = SpawnScripted(scene, "Actor", WriteScript("pose.lua", R"(
+function OnCreate(self)
+    self:PlayAnimation("reach", 0)
+    assert(self:SeekAnimation(0.25))
+end
+function OnUpdate(self, dt)
+    if self:GetPosition().x > 0 then self:PlayAnimation("reach", 0) end
+end
+)"));
+        auto model = CreateRef<RD3d::Model>();
+        RD3d::Skeleton skeleton;
+        skeleton.RootBoneID = 0;
+        skeleton.JointNodes = {0};
+        skeleton.Bones.resize(1);
+        skeleton.Bones.front().ID = 0;
+        model->SetSkeleton(skeleton);
+        RD3d::AnimationClip clip;
+        clip.Name = "reach";
+        clip.Duration = 1.0f;
+        auto& track = clip.PositionTracks.emplace_back();
+        track.TargetBoneID = 0;
+        track.Keyframes = {{0.0f, glm::vec3(0)}, {1.0f, glm::vec3(4, 0, 0)}};
+        model->AddAnimation(clip);
+        auto animator = CreateRef<RD3d::Animator>(model);
+        actor.AddComponent<AnimatorComponent>().Animator = animator;
+        Start(scene);
+        Step(scene, 0.125f, 2);
+        check(std::abs(animator->GetFinalBoneMatrices()[0][3].x - 1.0f) < 1e-5f,
+              "seeking samples the requested pose and holds it across frames");
+        actor.GetComponent<TransformComponent>().Translation.x = 1.0f;
+        Step(scene, 0.125f);
+        check(std::abs(animator->GetFinalBoneMatrices()[0][3].x - 0.5f) < 1e-5f,
+              "playing after a seek restarts the clip on the scene clock");
+        engine.OnSceneStop(scene);
     }
 
     section("entity API");

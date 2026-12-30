@@ -58,12 +58,14 @@ add_executable(scene_test
     # Scene.cpp carries UHE_PROFILE_* scopes; Profiler.cpp is dependency-free
     # (std only), so the harness compiles the real TU instead of stubbing it.
     ${SCENE_SRC_DIR}/Debug/Profiler.cpp
-    # The scene step drives animation graphs; both are pure logic (the
-    # Animator they act on is stubbed in tests/scene/stubs.cpp).
+    ${SCENE_SRC_DIR}/Renderer3D/Animator.cpp
     ${SCENE_SRC_DIR}/Animation/AnimationGraph.cpp
     ${SCENE_SRC_DIR}/Animation/Sequence.cpp
     ${SCENE_SRC_DIR}/Renderer3D/AnimationStateMachine.cpp
 )
+
+# Animator uses GLM's experimental matrix decomposition without the engine PCH.
+set_source_files_properties(${SCENE_SRC_DIR}/Renderer3D/Animator.cpp PROPERTIES COMPILE_DEFINITIONS GLM_ENABLE_EXPERIMENTAL)
 
 # Same include set as UHE (mirrors UHE/CMakeLists.txt) so the real TUs resolve
 # the same vendored headers.

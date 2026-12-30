@@ -35,8 +35,7 @@ add_executable(scripting_test
     ${SCENE_SRC_DIR}/Debug/TracySetup.cpp
     ${SCENE_SRC_DIR}/Animation/Animation2D/SpriteAnimation.cpp
     ${SCENE_SRC_DIR}/Debug/Profiler.cpp
-    # The scene step drives animation graphs; both are pure logic (the
-    # Animator they act on is stubbed in tests/scene/stubs.cpp).
+    ${SCENE_SRC_DIR}/Renderer3D/Animator.cpp
     ${SCENE_SRC_DIR}/Animation/AnimationGraph.cpp
     ${SCENE_SRC_DIR}/Animation/Sequence.cpp
     ${SCENE_SRC_DIR}/Renderer3D/AnimationStateMachine.cpp
@@ -44,6 +43,9 @@ add_executable(scripting_test
     ${SCENE_SRC_DIR}/Sim/SimSession.cpp
     ${SCENE_SRC_DIR}/AssetsManager/Project.cpp
 )
+
+# Animator uses GLM's experimental matrix decomposition without the engine PCH.
+set_source_files_properties(${SCENE_SRC_DIR}/Renderer3D/Animator.cpp PROPERTIES COMPILE_DEFINITIONS GLM_ENABLE_EXPERIMENTAL)
 
 find_package(Vulkan REQUIRED)
 target_include_directories(scripting_test PRIVATE

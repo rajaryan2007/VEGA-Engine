@@ -12,7 +12,6 @@
 #include "UHE/Renderer/Renderer2D.h"
 #include "UHE/Renderer/Texture.h"
 #include "UHE/Renderer2D/SubTexture2D.h"
-#include "UHE/Renderer3D/Animator.h"
 #include "UHE/Renderer3D/LightSystem.h"
 #include "UHE/Renderer3D/LoadModel.h"
 #include "UHE/Renderer3D/Renderer3D.h"
@@ -140,19 +139,8 @@ Ref<SubTexture2D> SubTexture2D::CreateFromPixels(const Ref<Texture2D>&, glm::vec
 
 } // namespace UHE
 
-// ---- RD3d: animator symbols referenced from Scene's update loops, inert here.
-// Models are tests/scene's real loader or tests/scripting/model_stub.cpp. ----
 namespace UHE::RD3d
 {
-Animator::Animator(Ref<Model> model) : m_Model(std::move(model)) {}
-void Animator::UpdateAnimation(f32) {}
-void Animator::SetSkin(i32) {}
-void Animator::PlayAnimation(const std::string&) {}
-void Animator::CrossFade(const std::string&, float) {}
-float Animator::GetNormalizedTime() const
-{
-    return 0.0f;
-}
 std::vector<LightData> LightSystem::ExtractLights(entt::registry&, const std::unordered_set<entt::entity>*)
 {
     return {};

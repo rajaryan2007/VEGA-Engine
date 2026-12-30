@@ -7,5 +7,5 @@ Project:
     Width: 1600
     Height: 900
     Mode: Windowed
-    VSync: true
-    RenderScale: 0.85
+    VSync: false
+    RenderScale: 0.8

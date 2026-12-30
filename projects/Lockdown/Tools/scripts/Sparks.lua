@@ -1,12 +1,10 @@
--- Sparks where a round hit: a flash of light and streaks, gone in a few frames.
+-- Emissive streaks, without adding a light to every pixel of the yard.
 
 local LIFETIME = 0.07
 
 function OnCreate(self)
     self.life = LIFETIME
-    self.intensity = self:GetLightIntensity() or 0
-    local s = 0.7 + math.random() * 0.6
-    self:SetScale(s, s, s)
+    self.size = 0.7 + math.random() * 0.6
 end
 
 function OnUpdate(self, dt)
@@ -15,5 +13,6 @@ function OnUpdate(self, dt)
         self:Destroy()
         return
     end
-    self:SetLightIntensity(self.intensity * self.life / LIFETIME)
+    local s = self.size * self.life / LIFETIME
+    self:SetScale(s, s, s)
 end

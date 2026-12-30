@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Downloads the Poly Haven assets Lockdown uses.
+"""Downloads the assets Lockdown uses.
 
     python3 projects/Lockdown/Tools/fetch_assets.py
 
-Everything comes from Poly Haven (https://polyhaven.com), CC0, about 190 MB.
+The yard and scoped rifle come from Poly Haven (CC0). The pistol, AK and hand rigs are CC BY 4.0
+(see Assets/README.md); npx unpacks their mesh compression for Blender.
 Everything the Blender build works from goes into .polyhaven/: the props,
-which it brings down to a triangle budget, the two weapons, which it takes
+which it brings down to a triangle budget, the weapons, which it takes
 apart, and the surface textures the yard is built from. The sky panorama goes
 straight into Assets/Sky/. Files already present are kept, so a
 rerun only fetches what is missing.
@@ -24,7 +25,15 @@ SKY = os.path.join(ROOT, "Assets", "Sky")
 HEADERS = {"User-Agent": "uhe-lockdown-fetch"}
 
 # Seen at arm's length: the 2k maps.
-WEAPONS = ["bolt_action_rifle_7_62", "service_pistol"]
+WEAPONS = ["bolt_action_rifle_7_62"]
+# Original Sketchfab downloads mirrored with their CC BY metadata intact.
+VIEWMODELS = {
+    "Pistol43": ("https://raw.githubusercontent.com/arthurlegal552/fps-thing/"
+                 "007d3c95a159e6afd934999230b560baa0d37049/assets/pistol_43_tactical__fps_animations.glb",
+                 "1a4c9d15818a4522aedbeb70919a17da"),
+    "AK47": ("https://huggingface.co/datasets/allenai/objaverse/resolve/main/glbs/000-057/"
+             "831519a097d84e079fd8bc4b15e5b57d.glb", "831519a097d84e079fd8bc4b15e5b57d"),
+}
 # Seen across a yard: 1k is what a 1080p frame can show of them.
 PROPS = ["Barrel_01", "Barrel_02", "barrel_03", "wooden_crate_01", "wooden_crate_02", "old_military_crate",
          "concrete_road_barrier_02", "metal_trash_can", "propane_tank", "portable_generator",
@@ -37,10 +46,9 @@ TEXTURES = ["asphalt_02", "concrete_floor_worn_001", "concrete_wall_006", "facto
             "rusty_corrugated_iron", "box_profile_metal_sheet", "painted_metal_shutter", "metal_plate",
             "rusty_metal_02", "painted_concrete"]
 SKY_HDRI = "industrial_sunset_02_puresky"
-# The player's arms: a rigged pair made from MakeHuman by "para" on OpenGameArt, CC0
-# (https://opengameart.org/content/fps-arms-rigged-only). The Blender build poses them
-# on each weapon. The download is a 7z archive, so this needs the 7z tool.
-ARMS_URL = "https://opengameart.org/sites/default/files/fps%20arms.7z"
+# Keep the hand skeleton, grip poses and external textures at the same revision.
+RIG_URL = ("https://raw.githubusercontent.com/cktang88/3d-fps/"
+           "9a32eab95bb71b0e3081027c52ee3e048314708e/public/assets/models/fp/")
 
 
 def get(url):
@@ -72,13 +80,33 @@ def fetch_model(asset, res, into):
 
 def fetch_arms():
     folder = os.path.join(SURFACES, "fps_arms")
-    if os.path.exists(os.path.join(folder, "FPS ARMS RIG 1.blend")):
+    for name in ("arms_basecolor.webp", "arms_normal.webp"):
+        save(RIG_URL + name, os.path.join(folder, name))
+    source = os.path.join(folder, "m24.glb")
+    target = os.path.join(folder, "m24_unpacked.glb")
+    if os.path.exists(target):
         return
-    archive = os.path.join(folder, "fps_arms.7z")
-    save(ARMS_URL, archive)
-    if not shutil.which("7z"):
-        sys.exit("fetch_assets: extracting the arms needs 7z (p7zip)")
-    subprocess.run(["7z", "x", "-y", f"-o{folder}", archive], check=True, stdout=subprocess.DEVNULL)
+    npx = shutil.which("npx")
+    if not npx:
+        sys.exit("fetch_assets: install Node.js with npm (npx) to unpack the hand rig")
+    save(RIG_URL + "m24.glb", source)
+    temp = os.path.join(folder, "m24.part.glb")
+    subprocess.run([npx, "--yes", "@gltf-transform/cli@4.3.0", "dequantize", source, temp], check=True)
+    os.replace(temp, target)
+
+
+def fetch_viewmodels():
+    for name, (url, uid) in VIEWMODELS.items():
+        path = os.path.join(SURFACES, name + ".glb")
+        save(url, path)
+        with open(path, "rb") as f:
+            header = f.read(20)
+            if header[:4] != b"glTF" or header[16:] != b"JSON":
+                sys.exit(f"fetch_assets: invalid model: {path}")
+            info = json.loads(f.read(int.from_bytes(header[12:16], "little")))["asset"]["extras"]
+        if not info["source"].endswith(uid) or not info["license"].startswith("CC-BY-4.0"):
+            sys.exit(f"fetch_assets: unexpected model or licence: {path}")
+        print(name, info["author"], flush=True)
 
 
 def fetch_surface(asset):
@@ -90,6 +118,9 @@ def fetch_surface(asset):
 
 
 def main():
+    fetch_viewmodels()
+    fetch_arms()
+    print("arms", flush=True)
     for asset in WEAPONS:
         fetch_model(asset, "2k", SURFACES)
         print("weapon", asset, flush=True)
@@ -101,8 +132,6 @@ def main():
         print("surface", asset, flush=True)
     save(files(SKY_HDRI)["hdri"]["2k"]["hdr"]["url"], os.path.join(SKY, SKY_HDRI + ".hdr"))
     print("sky", SKY_HDRI, flush=True)
-    fetch_arms()
-    print("arms", flush=True)
     print("done:", os.path.normpath(ROOT))
     return 0
 

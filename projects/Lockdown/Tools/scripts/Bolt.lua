@@ -8,6 +8,7 @@ local LIFETIME = 3.0
 function OnCreate(self)
     self.life = LIFETIME
     self.game = Find("Game")
+    self.run = self.game:Call("RunNumber")
 end
 
 -- Drone.lua: a unit direction, a speed in m/s and the damage it does.
@@ -20,6 +21,10 @@ function Launch(self, dx, dy, dz, speed, damage)
 end
 
 function OnUpdate(self, dt)
+    if self.run ~= self.game:Call("RunNumber") then
+        self:Destroy()
+        return
+    end
     if not self.dir or dt <= 0 or self.game:Call("IsPaused") then
         return
     end

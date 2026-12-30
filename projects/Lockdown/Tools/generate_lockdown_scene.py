@@ -36,7 +36,7 @@ def fmt(v):
     if isinstance(v, (tuple, list)):
         return "[" + ", ".join(fmt(x) for x in v) + "]"
     if isinstance(v, str):
-        return '"' + v.replace('"', '\\"') + '"'
+        return json.dumps(v, ensure_ascii=False)
     return f"{v:.6g}" if isinstance(v, float) else str(v)
 
 
@@ -214,27 +214,19 @@ def write_player():
                              "OrthographicFar": 1, "Primary": True, "FixedAspectRatio": False})])
     rig = entity("Weapon Rig", parent=camera, components=[script("Weapon")])
 
-    # Hip positions: Tools/blender/build.py posed the arms on the weapons held there.
-    # The arms, the slide, the magazine and the bolt are their own entities: the
-    # reload and the bolt's cycle move them (Weapon.lua).
-    pistol = entity("Pistol", (0.1, -0.13, -0.3), parent=rig, components=[model("Models/Pistol/Pistol.gltf")])
-    entity("Pistol Arm Right", parent=pistol, components=[model("Models/PistolArmRight/PistolArmRight.gltf")])
-    entity("Pistol Arm Left", parent=pistol, components=[model("Models/PistolArmLeft/PistolArmLeft.gltf")])
-    entity("Pistol Arm Left Mag", parent=pistol, enabled=False,
-           components=[model("Models/PistolArmLeftMag/PistolArmLeftMag.gltf")])
-    entity("Pistol Slide", parent=pistol, components=[model("Models/PistolSlide/PistolSlide.gltf")])
-    entity("Pistol Magazine", parent=pistol, components=[model("Models/PistolMagazine/PistolMagazine.gltf")])
-    muzzle = entity("Pistol Muzzle", (0, 0.066, -0.175), parent=pistol)
-    entity("Pistol Flash", (0, 0, -0.01), scale=(0.7, 0.7, 0.7), parent=muzzle, enabled=False,
-           components=[model("Models/MuzzleFlash/MuzzleFlash.gltf"), point_light((1.0, 0.62, 0.3), 5.0, 6.0)])
-    entity("Pistol Port", (0.012, 0.07, -0.05), parent=pistol)
+    # Hip positions must match the offsets used to aim in Weapon.lua.
+    pistol = entity("Pistol", (0.012, -0.055, -0.044), parent=rig)
+    entity("Pistol 43", rotation=(0, math.pi, 0), scale=(1.28,) * 3, parent=pistol, components=[
+        model(prop_path("Pistol43")), ("AnimatorComponent", {"CurrentAnimationName": "Fire",
+                                      "PlaybackSpeed": 1, "IsPlaying": False, "LoopMode": 0})])
+    entity("Pistol Flash", (0.098, -0.033, -0.414), scale=(0.7,) * 3, parent=pistol, enabled=False,
+           components=[model(prop_path("MuzzleFlash")), point_light((1.0, 0.62, 0.3), 5.0, 6.0)])
+    entity("Pistol Port", (0.115, -0.036, -0.278), parent=pistol)
 
-    rifle = entity("Rifle", (0.14, -0.17, -0.42), parent=rig, enabled=False,
+    rifle = entity("Rifle", (0.14, -0.16, -0.53), parent=rig, enabled=False,
                    components=[model("Models/Rifle/Rifle.gltf")])
     entity("Rifle Arm Right", parent=rifle, components=[model("Models/RifleArmRight/RifleArmRight.gltf")])
     entity("Rifle Arm Left", parent=rifle, components=[model("Models/RifleArmLeft/RifleArmLeft.gltf")])
-    entity("Rifle Arm Left Load", parent=rifle, enabled=False,
-           components=[model("Models/RifleArmLeftLoad/RifleArmLeftLoad.gltf")])
     bolt_path = os.path.join(ASSETS, "Models", "RifleBolt", "RifleBolt.gltf")
     pivot = json.load(open(bolt_path))["nodes"][0]["extras"]["pivot"]
     entity("Rifle Bolt", tuple(pivot), parent=rifle, components=[model("Models/RifleBolt/RifleBolt.gltf")])
@@ -242,6 +234,15 @@ def write_player():
     entity("Rifle Flash", (0, 0, -0.02), scale=(1.3, 1.3, 1.6), parent=muzzle, enabled=False,
            components=[model("Models/MuzzleFlash/MuzzleFlash.gltf"), point_light((1.0, 0.62, 0.3), 8.0, 8.0)])
     entity("Rifle Port", (0.02, 0.05, -0.02), parent=rifle)
+
+    ak = entity("AK-47", (0.145, -0.21, -0.45), parent=rig, enabled=False, components=[model(prop_path("AK47"))])
+    entity("AK Arm Right", (0, 0.005, -0.151), parent=ak, components=[model(prop_path("RifleArmRight"))])
+    entity("AK Arm Left", (0, 0.024, -0.033), parent=ak, components=[model(prop_path("RifleArmLeft"))])
+    entity("AK Magazine", (0, 0.05, -0.01), parent=ak, components=[model(prop_path("AKMagazine"))])
+    entity("AK Carrier", parent=ak, components=[model(prop_path("AKCarrier"))])
+    entity("AK Flash", (0, 0.065, -0.49), parent=ak, enabled=False,
+           components=[model(prop_path("MuzzleFlash")), point_light((1.0, 0.62, 0.3), 6.0, 7.0)])
+    entity("AK Port", (0.027, 0.075, 0.048), parent=ak)
 
 
 # ── templates the scripts instantiate ────────────────────────────────────────
@@ -262,20 +263,19 @@ def write_templates():
                components=[model("Models/Rotor/Rotor.gltf"), script("Rotor")])
 
     entity("Template Bolt", (0, -20, 0), enabled=False, components=[
-        model("Models/Bolt/Bolt.gltf"), point_light((1.0, 0.12, 0.05), 6.0, 5.0), script("Bolt")])
+        model("Models/Bolt/Bolt.gltf"), script("Bolt")])
     entity("Template Impact", (0, -20, 0), enabled=False, components=[
         model("Models/BulletHole/BulletHole.gltf"), script("Impact")])
     entity("Template Sparks", (0, -20, 0), enabled=False, components=[
-        model("Models/Sparks/Sparks.gltf"), point_light((1.0, 0.7, 0.35), 4.0, 3.0), script("Sparks")])
+        model("Models/Sparks/Sparks.gltf"), script("Sparks")])
     entity("Template Casing", (0, -20, 0), enabled=False, components=[
         model("Models/Casing/Casing.gltf"), body("dynamic", mass=0.012, damping=0.1),
         box_collider((0.006, 0.006, 0.012), friction=0.6, restitution=0.35), script("Casing")])
     entity("Template Explosion", (0, -20, 0), enabled=False, components=[
         model("Models/Fireball/Fireball.gltf"), point_light((1.0, 0.5, 0.2), 25.0, 14.0), script("Explosion")])
-    # The magazine model sits where it does in the grip, away from its own origin: the box goes round it.
-    lo, hi = bounds(os.path.join(ASSETS, "Models", "PistolMagazine", "PistolMagazine.gltf"))
+    lo, hi = bounds(os.path.join(ASSETS, prop_path("AKMagazine")))
     entity("Template Magazine", (0, -20, 0), enabled=False, components=[
-        model("Models/PistolMagazine/PistolMagazine.gltf"), body("dynamic", mass=0.15, damping=0.1),
+        model(prop_path("AKMagazine")), body("dynamic", mass=0.15, damping=0.1),
         box_collider(tuple((b - a) / 2 for a, b in zip(lo, hi)), tuple((a + b) / 2 for a, b in zip(lo, hi)),
                      friction=0.7, restitution=0.2),
         script("Magazine")])
@@ -340,7 +340,7 @@ def write_hud():
     ammo = entity("HUD Ammo Panel", components=[rect((1, 1), (1, 1), (1, 1), (-28, -28), (260, 66), 5),
                                                 panel((0.02, 0.03, 0.04, 0.68), 8)])
     entity("HUD Weapon", parent=ammo, components=[rect((0, 0), (0, 0), (0, 0), (16, 10), (150, 18)),
-                                                  label("P-38 PISTOL", 13, 0, (0.7, 0.75, 0.8, 1))])
+                                                  label("PISTOL 43", 13, 0, (0.7, 0.75, 0.8, 1))])
     entity("HUD Ammo", parent=ammo, components=[rect((0, 0), (0, 0), (0, 0), (16, 28), (120, 32)),
                                                 label("8", 30, 0)])
     entity("HUD Reserve", parent=ammo, components=[rect((1, 0), (1, 0), (1, 0), (-16, 34), (110, 24)),
@@ -356,6 +356,13 @@ def write_hud():
     entity("HUD Score", parent=top, components=[rect((1, 0), (1, 1), (1, 0.5), (-18, 0), (130, 0)),
                                                 label("0", 18, 2)])
 
+    task = entity("HUD Task", components=[rect((0.5, 0), (0.5, 0), (0.5, 0), (0, 74), (420, 39), 5, False),
+                                          panel((0.015, 0.045, 0.065, 0.88), 6)])
+    entity("HUD Route", parent=task, components=[centred((0, -3), (416, 24)), label("", 15, 1, (0.45, 0.94, 1, 1))])
+    entity("HUD Transfer", parent=task, components=[
+        centred((0, 13), (386, 4)), ("UIProgressBarComponent", {"Value": 0, "FillColor": (0.24, 0.95, 1, 1),
+                                                                 "BackgroundColor": (0.1, 0.22, 0.28, 1)})])
+
     entity("HUD Message", components=[centred((0, -150), (900, 60), 7, False), label("", 44, 1, (1, 0.8, 0.35, 1))])
     entity("HUD Submessage", components=[centred((0, -100), (900, 30), 7, False), label("", 20, 1)])
     entity("HUD Points", components=[centred((70, -30), (120, 24), 7, False), label("", 18, 0, (1, 0.85, 0.4, 1))])
@@ -364,15 +371,21 @@ def write_hud():
     card = entity("HUD Card", components=[rect(*full, order=20), panel((0.01, 0.015, 0.02, 0.72))])
     entity("HUD Title", parent=card, components=[centred((0, -120), (900, 90)), label("LOCKDOWN", 84, 1)])
     entity("HUD Tagline", parent=card, components=[centred((0, -55), (900, 30)),
-                                                   label("The yard's security drones have turned. Hold out.", 20, 1,
+                                                   label("Hold the three blue relays. Escape through the green gate.", 20, 1,
                                                          (0.8, 0.84, 0.9, 1))])
     # A button, not a click anywhere: the card also holds the sensitivity slider, which takes clicks.
     amber = (1.0, 0.62, 0.18, 0.95)
     entity("HUD Play", parent=card, components=[
-        centred((0, 25), (260, 52)), panel(amber, 10),
+        centred((-117, 25), (218, 52)), panel(amber, 8),
         ("UIButtonComponent", {"NormalColor": amber, "HoverColor": (1.0, 0.72, 0.3, 1.0),
                                "PressedColor": (0.8, 0.45, 0.1, 1.0), "Interactable": True}),
-        label("PLAY", 24, 1, (0.08, 0.05, 0.02, 1))])
+        label("BREAKOUT", 21, 1, (0.08, 0.05, 0.02, 1))])
+    blue = (0.07, 0.17, 0.23, 0.96)
+    entity("HUD Survival", parent=card, components=[
+        centred((117, 25), (218, 52)), panel(blue, 8, 1, (0.3, 0.75, 0.9, 1)),
+        ("UIButtonComponent", {"NormalColor": blue, "HoverColor": (0.1, 0.3, 0.4, 1.0),
+                               "PressedColor": (0.06, 0.12, 0.19, 1.0), "Interactable": True}),
+        label("SURVIVAL", 21, 1)])
     entity("HUD Sensitivity Label", parent=card, components=[centred((-150, 95), (200, 24)),
                                                              label("MOUSE SENSITIVITY", 15, 2, (0.7, 0.75, 0.8, 1))])
     entity("HUD Sensitivity", parent=card, components=[
@@ -383,7 +396,8 @@ def write_hud():
     entity("HUD Controls", parent=card, components=[
         centred((0, 165), (1000, 60)),
         label("WASD run    SHIFT walk (quiet, steadier aim)    SPACE jump    MOUSE aim    LMB fire    RMB aim\n"
-              "R reload    1 / 2 or wheel switch weapon    ESC pause", 16, 1, (0.7, 0.75, 0.8, 1))])
+              "R reload    F inspect pistol    1 pistol    2 scope rifle    3 AK-47    WHEEL cycle    ESC pause",
+              16, 1, (0.7, 0.75, 0.8, 1))])
 
 
 def write_scope_texture():
@@ -445,7 +459,7 @@ Environment:
     CascadeCount: 2
     Distance: 55
     SplitLambda: 0.85
-    Resolution: 2048
+    Resolution: 1024
     DepthBias: 0.6
     NormalBias: 1.5
     Softness: 1.0
@@ -457,7 +471,7 @@ Environment:
     Intensity: 1.3
     Bias: 0.025
   Bloom:
-    Enabled: true
+    Enabled: false
     Intensity: 0.02
     FilterRadius: 1
 Physics:
@@ -468,6 +482,9 @@ Entities:"""
 
 def main():
     write_yard()
+    for name, x, z in (("Mid", 0, 6), ("West", -16, 1), ("East", 13, -9)):
+        entity(name, (x, 0, z), enabled=False, components=[model(prop_path("Relay"))])
+    entity("South Gate", (3, 0, 18), enabled=False, components=[model(prop_path("Exit"))])
     write_sun()
     write_player()
     write_templates()
@@ -492,10 +509,10 @@ def main():
             "    Width: 1600",
             "    Height: 900",
             "    Mode: Windowed",
-            "    VSync: true",
-            # The 3D scene at 85% of the window, scaled up: integrated GPUs keep a
-            # steady frame rate, and the HUD stays sharp. -renderscale 1 for every pixel.
-            "    RenderScale: 0.85",
+            # Prefer mailbox where supported so old frames don't queue up.
+            "    VSync: false",
+            # Leave the HUD at native resolution; -renderscale 1 for the whole scene.
+            "    RenderScale: 0.8",
         ]) + "\n")
     print("wrote", ROOT, f"({len(entities)} entities)")
 

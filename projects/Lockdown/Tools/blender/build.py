@@ -4,9 +4,8 @@
 
 Needs Tools/fetch_assets.py to have run. The yard is made from Tools/layout.py,
 the same boxes the scene generator turns into colliders, textured with the
-Poly Haven surfaces in .polyhaven/. The weapons are Poly Haven's, taken apart:
-the pistol's slide is a model of its own so the game can cycle it. Everything
-else is modelled here.
+Poly Haven surfaces in .polyhaven/. The pistol uses its authored skeleton and
+animation clips; the rifles have moving parts and fitted arms (Assets/README.md).
 
 Blender is Z-up and the engine Y-up: an engine point (x, y, z) is (x, -z, y) here,
 and the engine's forward (-Z) is Blender's +Y.
@@ -30,7 +29,7 @@ PROJECT = os.path.normpath(os.path.join(TOOLS, ".."))
 PH = os.path.join(PROJECT, ".polyhaven")
 OUT = os.path.join(PROJECT, "Assets", "Models")
 
-# Material name -> what the exporter cannot say: an emissive strength.
+# Material overrides that do not survive a Blender glTF round trip.
 PATCHES = {}
 
 
@@ -217,6 +216,11 @@ def patch(path):
         p = PATCHES.get(m["name"])
         if not p:
             continue
+        if "fill" in p:
+            base = m["pbrMetallicRoughness"].get("baseColorTexture")
+            if base:
+                m["emissiveTexture"] = base
+                m["emissiveFactor"] = [p["fill"]] * 3
         if "emissive_strength" in p:
             m["emissiveFactor"] = [min(1.0, c) for c in m.get("emissiveFactor", [1, 1, 1])]
             m.setdefault("extensions", {})["KHR_materials_emissive_strength"] = {
@@ -305,8 +309,11 @@ def build_drone():
     place(mesh_object("Belly", bm, shell, col), (0, -0.05, -0.12))
 
     # The sensor eye looks forward (+Y): a dark ring round a red lens.
-    place(mesh_object("Eye Ring", cylinder(0.085, 0.07, 32), glass, col), (0, 0.34, 0.0), (math.pi / 2, 0, 0))
-    place(mesh_object("Eye", cylinder(0.06, 0.02, 32), eye, col), (0, 0.375, 0.0), (math.pi / 2, 0, 0))
+    place(mesh_object("Eye Ring", cylinder(0.11, 0.07, 32), glass, col), (0, 0.34, 0.0), (math.pi / 2, 0, 0))
+    place(mesh_object("Eye", cylinder(0.085, 0.02, 32), eye, col), (0, 0.375, 0.0), (math.pi / 2, 0, 0))
+    for side in (-1, 1):
+        place(mesh_object("Brow", box_mesh((0.15, 0.034, 0.028)), eye, col),
+              (side * 0.166, 0.307, 0.057), (0, -side * 0.32, 0))
 
     for side in (-1, 1):
         bm = box_mesh((0.012, 0.22, 0.012))
@@ -334,6 +341,7 @@ def build_drone():
     place(mesh_object("Gun", cylinder(0.022, 0.22), dark, col), (0, 0.24, -0.16), (math.pi / 2, 0, 0))
     place(mesh_object("Gun Tip", cylinder(0.016, 0.01), lamp, col), (0, 0.355, -0.16), (math.pi / 2, 0, 0))
     place(mesh_object("Antenna", cylinder(0.005, 0.18, 8), dark, col), (0.08, -0.2, 0.24), (0.3, 0, 0))
+    join_by_material(col)
     export(col, "Drone")
 
     col = collection("Rotor")
@@ -360,6 +368,10 @@ def import_weapon(asset, keep):
     for obj in kept:
         # The models point their muzzles along +X; the engine's forward is Blender's +Y.
         obj.matrix_world = Matrix.Rotation(math.pi / 2, 4, "Z") @ obj.matrix_world
+        # The viewmodel sits in the player's shadow at spawn. Keep a little
+        # diffuse bounce on both metal and wood so the sights remain readable.
+        for mat in obj.data.materials:
+            PATCHES[mat.name] = {"fill": 0.16}
     return kept
 
 
@@ -370,21 +382,95 @@ def move_to(objs, col):
         col.objects.link(o)
 
 
-def build_weapons():
-    pistol = import_weapon("service_pistol", ["service_pistol_pistol_a", "service_pistol_slide_a",
-                                              "service_pistol_hammer_a", "service_pistol_trigger_a",
-                                              "service_pistol_magazine_loaded"])
-    body, slide, hammer, trigger, magazine = pistol
-    # The file shows the magazine beside the pistol; it goes in the grip.
-    magazine.location = (0.0, 0.0, magazine.location.z)
-    # The moving parts are models of their own, in the pistol's space: the slide
-    # cycles on each shot, the magazine drops out and goes back in on a reload.
-    for name, parts in (("Pistol", [body, hammer, trigger]), ("PistolSlide", [slide]),
-                        ("PistolMagazine", [magazine])):
+def build_beacons():
+    # A segmented perimeter leaves the floor readable through the capture zone.
+    for name, colour in (("Relay", (0.02, 0.8, 1.0)), ("Exit", (0.22, 1.0, 0.34))):
         col = collection(name)
-        move_to(parts, col)
+        light = flat(name + " Beacon", colour, emissive=colour, strength=3.0)
+        for i in range(32):
+            a = i * math.tau / 32
+            x, y = 2.8 * math.cos(a), 2.8 * math.sin(a)
+            place(mesh_object("Mark", box_mesh((0.09, 0.46, 0.015)), light, col), (x, y, 0.04), (0, 0, a))
+            if i % 8 == 0:
+                place(mesh_object("Post", cylinder(0.035, 0.82, 8), light, col), (x, y, 0.41))
+        for height in (3.6, 3.95):
+            for sign in (-1, 1):
+                place(mesh_object("Chevron", box_mesh((0.55, 0.09, 0.1)), light, col),
+                      (sign * 0.225, 0, height), (0, -sign * 0.55, 0))
+        join_by_material(col)
         export(col, name)
 
+
+def build_pistol():
+    """Keep the native skin and finger tracks. Blender's FBX round trip would
+    resample the keys and lose the independent hand and slide bind spaces."""
+    with open(os.path.join(PH, "Pistol43.glb"), "rb") as source:
+        header = source.read(20)
+        gltf = json.loads(source.read(int.from_bytes(header[12:16], "little")))
+        source.read(8)  # BIN chunk header
+        data = bytearray(source.read())
+
+    gun = next(m for m in gltf["meshes"] if m["name"].startswith("Glock_"))
+    pos = gltf["accessors"][gun["primitives"][0]["attributes"]["POSITION"]]
+    view = gltf["bufferViews"][pos["bufferView"]]
+    offset = view.get("byteOffset", 0) + pos.get("byteOffset", 0)
+    vertices = np.frombuffer(data, dtype="<f4", count=pos["count"] * 3, offset=offset).reshape(-1, 3)
+    # The weapon alone is in different units from its joints. The two identical
+    # magazines are 2222.083 mesh units apart versus 82.123 in the bind pose.
+    vertices *= 82.123 / 2222.083
+    pos["min"], pos["max"] = vertices.min(0).tolist(), vertices.max(0).tolist()
+
+    names = {"Hands|Shot": "Fire", "Hands|Reloat_t": "Reload", "Hands|Reloat_f": "ReloadEmpty",
+             "Hands|Inspect": "Inspect"}
+    gltf["animations"] = [a for a in gltf["animations"] if a["name"] in names]
+    for action in gltf["animations"]:
+        action["name"] = names[action["name"]]
+    for mat in gltf["materials"]:
+        if mat["name"] != "Glock_Mat":
+            mat["emissiveTexture"] = mat["pbrMetallicRoughness"]["baseColorTexture"]
+            mat["emissiveFactor"] = [0.18] * 3
+    folder = os.path.join(OUT, "Pistol43")
+    os.makedirs(folder, exist_ok=True)
+    gltf["buffers"][0]["uri"] = "Pistol43.bin"
+    with open(os.path.join(folder, "Pistol43.bin"), "wb") as f:
+        f.write(data)
+    with open(os.path.join(folder, "Pistol43.gltf"), "w") as f:
+        json.dump(gltf, f, indent=1)
+
+
+def build_ak():
+    """Separate the rigid skin by joint. The spare magazine in the source
+    sits off camera; the reload reuses one magazine through the handoff."""
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=os.path.join(PH, "AK47.glb"))
+    bpy.context.scene.frame_set(0)
+    imported = set(bpy.data.objects) - before
+    body = next(o for o in imported if o.type == "MESH" and o.vertex_groups)
+    baked = bpy.data.meshes.new_from_object(body.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+    baked.transform(Matrix.Scale(0.001, 4) @ body.matrix_world)
+    material = baked.materials[0]
+    PATCHES[material.name] = {"fill": 0.16}
+    parts = {"Bone_00": "AK47", "Bone.001_02": "AKMagazine", "Bone.003_03": "AKCarrier",
+             "Bone.004_04": "AKMagazine", "Bone.005_05": "AK47"}
+    labels = [parts.get(body.vertex_groups[v.groups[0].group].name) for v in body.data.vertices]
+    for name in dict.fromkeys(parts.values()):
+        bm = bmesh.new()
+        bm.from_mesh(baked)
+        bmesh.ops.delete(bm, geom=[v for v in bm.verts if labels[v.index] != name], context="VERTS")
+        if name == "AKMagazine":
+            # Rotate about the front catch rather than about the rifle origin.
+            bmesh.ops.translate(bm, vec=Vector((0, -0.01, -0.05)), verts=bm.verts)
+        col = collection(name)
+        mesh_object(name, bm, material, col)
+        export(col, name)
+    bpy.data.meshes.remove(baked)
+    for obj in imported:
+        bpy.data.objects.remove(obj, do_unlink=True)
+
+
+def build_weapons():
+    build_pistol()
+    build_ak()
     rifle = import_weapon("bolt_action_rifle_7_62", ["bolt_action_rifle_7_62", "bolt_action_rifle_7_62_scope",
                                                      "bolt_action_rifle_7_62_wrap", "bolt_action_rifle_7_62_trigger",
                                                      "bolt_action_rifle_7_62_bolt_a"])
@@ -397,8 +483,7 @@ def build_weapons():
     centre_on_bore(bolt)
     export(col, "RifleBolt", extras=True)
 
-    build_arms("Pistol", PISTOL_HIP, PISTOL_GRIP, {"ArmLeftMag": PISTOL_MAG_HAND})
-    build_arms("Rifle", RIFLE_HIP, RIFLE_GRIP, {"ArmLeftLoad": RIFLE_LOAD_HAND})
+    build_arms()
 
 
 def centre_on_bore(bolt):
@@ -421,165 +506,79 @@ def centre_on_bore(bolt):
 
 # ── the player's arms ────────────────────────────────────────────────────────
 
-# Where each weapon is held, in the camera's space (engine axes): also the hip
-# positions in Tools/scripts/Weapon.lua and the scene generator.
-PISTOL_HIP = (0.1, -0.13, -0.3)
-RIFLE_HIP = (0.14, -0.17, -0.42)
-
-# Each hand: the wrist, relative to the weapon's origin (Blender axes: +Y is the
-# muzzle's way, +Z up), the way its fingers point, the way its palm faces, and
-# the bends of its fingers (degrees about each finger's base). The second and
-# third joints of a finger follow its first in the rig.
-PISTOL_GRIP = {
-    # The shooting hand round the grip, index finger along the trigger guard,
-    # thumb along the frame's left side.
-    "R": ((0.025, -0.105, -0.015), (0, 1, -0.35), (-1, 0, 0),
-          {"f_index.01": (20, 0, 0), "f_middle.01": (48, 0, 0), "f_ring.01": (50, 0, 0),
-           "f_pinky.01": (52, 0, 0), "thumb.01": (0, 0, 25)}),
-    # The support hand on the grip's other side, fingers over the shooting hand's.
-    "L": ((-0.035, -0.095, -0.05), (0, 1, -0.4), (1, 0, 0),
-          {"f_index.01": (45, 0, 0), "f_middle.01": (45, 0, 0), "f_ring.01": (45, 0, 0),
-           "f_pinky.01": (45, 0, 0), "thumb.01": (40, 0, 0)}),
-}
-RIFLE_GRIP = {
-    # Round the wrist of the stock behind the trigger.
-    "R": ((0.03, -0.22, 0.0), (0, 1, -0.9), (-1, 0, 0),
-          {"f_index.01": (20, 0, 0), "f_middle.01": (52, 0, 0), "f_ring.01": (54, 0, 0),
-           "f_pinky.01": (56, 0, 0), "thumb.01": (0, 0, 25)}),
-    # Under the forend, palm up, fingers over its right side.
-    "L": ((-0.01, 0.06, -0.045), (0.7, 0.7, 0.1), (0, 0, 1),
-          {"f_index.01": (40, 0, 0), "f_middle.01": (42, 0, 0), "f_ring.01": (44, 0, 0),
-           "f_pinky.01": (46, 0, 0), "thumb.01": (40, 0, 0)}),
-}
-
-# The support hand's other poses, swapped in by the reloads (Tools/scripts/Weapon.lua).
-# Round a seated magazine's base, palm up: the reload moves it with the magazine.
-PISTOL_MAG_HAND = ((-0.005, -0.1, -0.068), (0.1, 1, 0.35), (0, -0.35, 1),
-                   {"f_index.01": (45, 0, 0), "f_middle.01": (48, 0, 0), "f_ring.01": (50, 0, 0),
-                    "f_pinky.01": (52, 0, 0), "thumb.01": (40, 0, 0)})
-# Up the receiver's left side and over the open action, pressing rounds in. The
-# forearm hangs below the rifle: from above, it would fill the camera.
-RIFLE_LOAD_HAND = ((-0.075, -0.2, -0.07), (0.35, 0.15, 1), (1, 0, -0.2),
-                   {"f_index.01": (55, 0, 0), "f_middle.01": (58, 0, 0), "f_ring.01": (60, 0, 0),
-                    "f_pinky.01": (62, 0, 0), "thumb.01": (10, 0, 0)})
-
-ARMS_RIG = os.path.join(PH, "fps_arms", "FPS ARMS RIG 1.blend")
-# The rig is modelled in MakeHuman's decimetres, scaled down a little more to
-# fit a 1.8 m player. Its own camera, the eye the arms were made for, is this
-# far from the armature's origin: it goes where the game's camera is.
-ARMS_SCALE = 0.14
-ARMS_EYE = Vector((0.0, 0.1525, 1.19))
+def gloves():
+    # Only UV0 is available at runtime. The donor's packed occlusion map uses
+    # UV1, which would stamp its unrelated atlas islands across the leather.
+    material, bsdf = principled("Gloves")
+    if bsdf is None:
+        return material
+    PATCHES[material.name] = {"fill": 0.16}
+    material.use_backface_culling = True
+    bsdf.inputs["Roughness"].default_value = 0.68
+    nt = material.node_tree
+    for name, space in (("arms_basecolor", "sRGB"), ("arms_normal", "Non-Color")):
+        # Save a new PNG: changing file_format on the imported image alone
+        # leaves the packed WebP in the exported glTF.
+        path = os.path.join(PH, "fps_arms", name)
+        src = image(path + ".webp", space)
+        rgba = np.empty(len(src.pixels), dtype=np.float32)
+        src.pixels.foreach_get(rgba)
+        if space == "sRGB":
+            rgb = rgba.reshape(-1, 4)[:, :3]
+            rgb[:] = np.minimum(rgb * (1.47, 1.52, 1.6), 1.0)
+        out = bpy.data.images.new(name, *src.size)
+        # Changing the colour space resets a generated image's pixel buffer.
+        out.colorspace_settings.name = space
+        out.pixels.foreach_set(rgba)
+        out.filepath_raw = path + ".png"
+        out.file_format = "PNG"
+        out.save()
+        tex = nt.nodes.new("ShaderNodeTexImage")
+        tex.image = image(out.filepath_raw, space)
+        if space == "sRGB":
+            nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+        else:
+            normal = nt.nodes.new("ShaderNodeNormalMap")
+            nt.links.new(tex.outputs["Color"], normal.inputs["Color"])
+            nt.links.new(normal.outputs["Normal"], bsdf.inputs["Normal"])
+    return material
 
 
-def frame(forward, side):
-    """A rotation whose Y axis is `forward` and whose Z axis is `side`, made perpendicular to it."""
-    f = Vector(forward).normalized()
-    s = Vector(side)
-    s = (s - s.dot(f) * f).normalized()
-    return Matrix((f.cross(s), f, s)).transposed()
-
-
-SLEEVE_BONES = ("clavicle", "deltoid", "upper_arm", "forearm")
-SLEEVE_THICKNESS = 0.006
-GLOVE_THICKNESS = 0.0015
-
-
-def dress(mesh, body):
-    """A jacket sleeve down to the wrist and a glove on the hand. The sleeve stands a few
-    millimetres proud of the arm, so the cuff is a step at the wrist rather than a painted
-    line; the glove thickens the fingers a little, as leather does."""
-    sleeve_groups = {g.index for g in body.vertex_groups if g.name.split(".")[0] in SLEEVE_BONES}
-    covered = []
-    for v in body.data.vertices:
-        weight = sum(g.weight for g in v.groups if g.group in sleeve_groups)
-        covered.append(weight > 0.5)
-    for v, on in zip(mesh.vertices, covered):
-        # The mesh is still in the rig's units.
-        v.co += v.normal * ((SLEEVE_THICKNESS if on else GLOVE_THICKNESS) / ARMS_SCALE)
-    for poly in mesh.polygons:
-        poly.material_index = 1 if sum(covered[i] for i in poly.vertices) * 2 > len(poly.vertices) else 0
-
-
-def load_arms(col):
-    """The arms rig in collection `col`, scaled and placed so its eye is the game camera's."""
-    with bpy.data.libraries.load(ARMS_RIG) as (_, data):
-        data.objects = ["caucasian_male_1", "caucasian_male_1:Body"]
-    rig, body = data.objects
-    for o in (rig, body):
-        col.objects.link(o)
-    # Its drivers would put the file's own pose back over this one.
-    rig.animation_data_clear()
-    rig.scale = (ARMS_SCALE,) * 3
-    rig.location = -ARMS_EYE * ARMS_SCALE
+def build_arms():
+    """Keep the posed skin, not the donor weapon or its skeleton. Each arm has
+    its own grip pivot so it can release and return without a mesh swap."""
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=os.path.join(PH, "fps_arms", "m24_unpacked.glb"))
     bpy.context.view_layer.update()
-    return rig, body
+    imported = set(bpy.data.objects) - before
+    body = next(o for o in imported if o.type == "MESH" and o.name.startswith("FPArms"))
+    baked = bpy.data.meshes.new_from_object(body.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+    baked.transform(Matrix.Translation(Vector((0, -0.025, -0.037))) @ Matrix.Scale(0.54, 4) @ body.matrix_world)
 
+    material = gloves()
 
-def pose_hand(rig, weapon, side, hand):
-    """Puts one hand (wrist, finger direction, palm direction, finger bends) on a weapon at `weapon`."""
-    wrist, fingers, palm, bends = hand
-    pose = rig.pose.bones
-    turn = rig.matrix_world.to_3x3().normalized()
-    control = pose[f"hand.{side}.control"]
-    rest = turn @ control.bone.matrix_local.to_3x3()
-    # The hand's own axes at rest: along its bone, and the way its middle finger curls.
-    along = turn @ pose[f"hand.{side}"].bone.matrix_local.to_3x3() @ Vector((0, 1, 0))
-    curl = turn @ pose[f"f_middle.01.{side}"].bone.matrix_local.to_3x3() @ Vector((0, 0, 1))
-    delta = frame(fingers, palm) @ frame(along, curl).inverted()
-    world = Matrix.Translation(weapon + Vector(wrist)) @ (delta @ rest).to_4x4()
-    control.matrix = rig.matrix_world.inverted() @ world
-    for bone in ("f_index.01", "f_middle.01", "f_ring.01", "f_pinky.01", "thumb.01"):
-        b = pose[f"{bone}.{side}"]
-        b.rotation_mode = "XYZ"
-        b.rotation_euler = [math.radians(a) for a in bends.get(bone, (0, 0, 0))]
-    bpy.context.view_layer.update()
+    for side, label in (("L", "Left"), ("R", "Right")):
+        groups = {g.index for g in body.vertex_groups if f"_{side}" in g.name or f".{side}" in g.name}
+        bm = bmesh.new()
+        bm.from_mesh(baked)
+        discard = [v for v in bm.verts if sum(g.weight for g in body.data.vertices[v.index].groups
+                                             if g.group in groups) <= 0.5]
+        bmesh.ops.delete(bm, geom=discard, context="VERTS")
+        # Lower the support elbow away from the lens, keeping the grip fixed.
+        if side == "L":
+            for v in bm.verts:
+                v.co.z -= max(0, 0.04 - v.co.y) * 0.78
+        else:
+            # The scan's stock has a shallower grip than the M24.
+            bmesh.ops.translate(bm, vec=Vector((-0.012, 0.027, 0.055)), verts=bm.verts)
+        name = "RifleArm" + label
+        col = collection(name)
+        mesh_object(name, bm, material, col)
+        export(col, name)
 
-
-def build_arms(name, hip, grip, left_poses):
-    """The arms posed on a weapon held at `hip`, baked into the weapon's own space: each arm a
-    model (the support hand leaves the weapon on a reload), and a left arm for each extra pose."""
-    col = collection(name + " Rig")
-    rig, body = load_arms(col)
-    weapon = to_blender(hip)
-    # Tan leather: a darker glove reads as a black blob in the shade the player mostly stands in.
-    glove = flat("Glove", (0.2, 0.15, 0.1), roughness=0.6)
-    sleeve = flat("Sleeve", (0.12, 0.13, 0.1), roughness=0.92)
-
-    def bake(side, label):
-        mesh = bpy.data.meshes.new_from_object(body.evaluated_get(bpy.context.evaluated_depsgraph_get()))
-        mesh.materials.clear()
-        mesh.materials.append(glove)
-        mesh.materials.append(sleeve)
-        dress(mesh, body)
-        arm = bpy.data.objects.new(name + label, one_side(mesh, body, side))
-        arm.matrix_world = Matrix.Translation(-weapon) @ body.matrix_world
-        out = collection(name + label)
-        out.objects.link(arm)
-        export(out, name + label)
-
-    for side, hand in grip.items():
-        pose_hand(rig, weapon, side, hand)
-    bake("R", "ArmRight")
-    bake("L", "ArmLeft")
-    for label, hand in left_poses.items():
-        pose_hand(rig, weapon, "L", hand)
-        bake("L", label)
-    for o in (body, rig):
-        bpy.data.objects.remove(o, do_unlink=True)
-
-
-def one_side(mesh, body, side):
-    """A copy of the arms mesh with only the vertices that follow the bones of `side` ("L" or "R")."""
-    groups = {g.index for g in body.vertex_groups if g.name.endswith("." + side)}
-    keep = [sum(g.weight for g in v.groups if g.group in groups) > 0.5 for v in body.data.vertices]
-    bm = bmesh.new()
-    bm.from_mesh(mesh)
-    bm.verts.ensure_lookup_table()
-    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not keep[v.index]], context="VERTS")
-    part = mesh.copy()
-    bm.to_mesh(part)
-    bm.free()
-    return part
+    bpy.data.meshes.remove(baked)
+    for obj in imported:
+        bpy.data.objects.remove(obj, do_unlink=True)
 
 
 # ── effects ──────────────────────────────────────────────────────────────────
@@ -664,6 +663,7 @@ def main():
     build_props()
     build_yard()
     build_drone()
+    build_beacons()
     build_weapons()
     build_effects()
 

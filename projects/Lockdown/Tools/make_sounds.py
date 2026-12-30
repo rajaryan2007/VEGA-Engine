@@ -143,16 +143,17 @@ def gunshot(seed, thump, crack, body_tau, tail, slaps):
     return finish(yard(rng, dry, wet=0.6, tail=tail, slaps=slaps), saturate=3.5)
 
 
-def reload_pistol():
-    rng = np.random.default_rng(21)
-    n = 1.5
-    release = at(clack(rng, 2000, 8000, 0.01), 0.05, n) * 0.6
-    slide_out = at(band(noise(rng, 0.18), 1500, 6000) * np.hanning(int(0.18 * RATE)) * 0.25, 0.1, n)
-    seat = at(clack(rng, 600, 5000, 0.02, [900, 1700, 2900]), 0.62, n) * 1.0
-    slap = at(band(noise(rng, 0.05), 100, 1200) * decay(0.05, 0.01), 0.66, n) * 0.6
-    rack_back = at(clack(rng, 1500, 7000, 0.008), 1.02, n) * 0.7
-    rack_home = at(clack(rng, 1200, 6000, 0.018, [1500, 2600, 4100]), 1.16, n)
-    return finish(yard(rng, mix(release, slide_out, seat, slap, rack_back, rack_home), wet=0.15, tail=0.5))
+def reload_magazine(seed, release, seat, rack=None):
+    rng = np.random.default_rng(seed)
+    n = (rack or seat) + 0.35
+    parts = [at(clack(rng, 2000, 8000, 0.01), release, n) * 0.6,
+             at(band(noise(rng, 0.18), 1500, 6000) * np.hanning(int(0.18 * RATE)) * 0.25, release + 0.03, n),
+             at(clack(rng, 600, 5000, 0.02, [900, 1700, 2900]), seat, n),
+             at(band(noise(rng, 0.05), 100, 1200) * decay(0.05, 0.01), seat + 0.04, n) * 0.6]
+    if rack:
+        parts.extend([at(clack(rng, 1500, 7000, 0.008), rack, n) * 0.7,
+                      at(clack(rng, 1200, 6000, 0.018, [1500, 2600, 4100]), rack + 0.12, n)])
+    return finish(yard(rng, mix(*parts), wet=0.15, tail=0.5))
 
 
 def reload_rifle():
@@ -410,7 +411,10 @@ def main():
     write("rifle_shot", gunshot(12, (110, 38), 1.2, 0.06, 2.4,
                                 ((0.06, 0.5), (0.18, 0.45), (0.42, 0.3), (0.75, 0.18))))
     write("dry_fire", dry_fire())
-    write("reload_pistol", reload_pistol())
+    write("ak_shot", gunshot(13, (135, 48), 1.05, 0.039, 0.9, ((0.054, 0.35), (0.15, 0.25), (0.28, 0.1))))
+    write("reload_pistol", reload_magazine(21, 0.30, 1.02))
+    write("reload_empty", reload_magazine(23, 0.30, 1.04, 1.62))
+    write("reload_ak", reload_magazine(24, 0.32, 1.22, 1.66))
     write("reload_rifle", reload_rifle())
     write("switch_weapon", switch_weapon())
     write("bolt_cycle", bolt_cycle())

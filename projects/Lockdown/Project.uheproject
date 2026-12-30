@@ -1,0 +1,11 @@
+Project:
+  Name: Lockdown
+  EngineVersion: "0.1"
+  StartScene: "Assets/Scenes/Lockdown.unhuman"
+  Window:
+    Title: Lockdown
+    Width: 1600
+    Height: 900
+    Mode: Windowed
+    VSync: false
+    RenderScale: 0.8

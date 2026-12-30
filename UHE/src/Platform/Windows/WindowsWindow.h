@@ -22,6 +22,7 @@ public:
     void SetVSync(bool enabled) override;
     bool IsVSync() const override;
     void SetCursorLocked(bool locked) override;
+    [[nodiscard]] bool IsCursorLocked() const override { return m_CursorLocked; }
 
     void SetWindowMode(WindowMode mode, i32 monitor, u32 width, u32 height, u32 refreshRate) override;
     [[nodiscard]] WindowMode GetWindowMode() const override { return m_Mode; }
@@ -53,6 +54,7 @@ private:
     /// @brief SetVSync ran since the renderer last heard of it. The window can be
     /// told before the renderer exists, so OnUpdate forwards it.
     bool m_VSyncPending = true;
+    bool m_CursorLocked = false;
     struct WindowData
     {
         std::string Title;

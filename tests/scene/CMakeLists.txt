@@ -28,6 +28,28 @@ add_executable(scene_test
     ${SCENE_SRC_DIR}/AssetsManager/VfsSystem.cpp
     ${SCENE_SRC_DIR}/Physics/PhysicsSystem3D.cpp
     ${SCENE_SRC_DIR}/Physics/Joints3D.cpp
+    # The URDF importer, its XML and mesh readers, and the glTF it writes for visuals.
+    ${SCENE_SRC_DIR}/Physics/UrdfImport.cpp
+    ${SCENE_SRC_DIR}/Core/Xml.cpp
+    ${SCENE_SRC_DIR}/AssetsManager/MeshFile.cpp
+    ${SCENE_SRC_DIR}/AssetsManager/PrimitiveGltf.cpp
+    ${SCENE_SRC_DIR}/AssetsManager/AssetImport.cpp
+    # The real glTF loader, CPU side, as tests/gltf builds it: a mesh collider
+    # reads the geometry of the model file the importer wrote. tests/gltf's
+    # GPU stubs stand in for the upload a device would do.
+    ${SCENE_SRC_DIR}/Renderer3D/LoadModel.cpp
+    ${SCENE_SRC_DIR}/Renderer3D/CookedModel.cpp
+    ${SCENE_SRC_DIR}/AssetsManager/CookedFile.cpp
+    ${SCENE_SRC_DIR}/Renderer3D/LoadModelGeometry.cpp
+    ${SCENE_SRC_DIR}/Renderer3D/LoadModelAnimation.cpp
+    ${SCENE_SRC_DIR}/Renderer3D/MeshoptDecode.cpp
+    ${SCENE_SRC_DIR}/Renderer3D/AnimationCompression.cpp
+    ${SCENE_SRC_DIR}/Jobsystem/Jobsystem.cpp
+    ${SCENE_SRC_DIR}/AssetsManager/GltfFiles.cpp
+    ${SCENE_SRC_DIR}/Renderer3D/MaterialGPU.cpp
+    ${SCENE_SRC_DIR}/Renderer/KTX2.cpp
+    ${SCENE_SRC_DIR}/Renderer/Mipmap.cpp
+    ${CMAKE_SOURCE_DIR}/tests/gltf/gpu_stub.cpp
     ${SCENE_SRC_DIR}/Math/Math.cpp
     ${SCENE_SRC_DIR}/Debug/TracySetup.cpp
     # SpriteAnimation::Tick is invoked from RenderSprites (stubbed renderer,
@@ -36,12 +58,14 @@ add_executable(scene_test
     # Scene.cpp carries UHE_PROFILE_* scopes; Profiler.cpp is dependency-free
     # (std only), so the harness compiles the real TU instead of stubbing it.
     ${SCENE_SRC_DIR}/Debug/Profiler.cpp
-    # The scene step drives animation graphs; both are pure logic (the
-    # Animator they act on is stubbed in tests/scene/stubs.cpp).
+    ${SCENE_SRC_DIR}/Renderer3D/Animator.cpp
     ${SCENE_SRC_DIR}/Animation/AnimationGraph.cpp
     ${SCENE_SRC_DIR}/Animation/Sequence.cpp
     ${SCENE_SRC_DIR}/Renderer3D/AnimationStateMachine.cpp
 )
+
+# Animator uses GLM's experimental matrix decomposition without the engine PCH.
+set_source_files_properties(${SCENE_SRC_DIR}/Renderer3D/Animator.cpp PROPERTIES COMPILE_DEFINITIONS GLM_ENABLE_EXPERIMENTAL)
 
 # Same include set as UHE (mirrors UHE/CMakeLists.txt) so the real TUs resolve
 # the same vendored headers.
@@ -55,6 +79,7 @@ target_include_directories(scene_test PRIVATE
     ${CMAKE_SOURCE_DIR}/UHE/vendor/imGuizmo
     ${CMAKE_SOURCE_DIR}/UHE/vendor/glm
     ${CMAKE_SOURCE_DIR}/UHE/vendor/stb_image
+    ${CMAKE_SOURCE_DIR}/UHE/vendor/meshoptimizer/src
     ${CMAKE_SOURCE_DIR}/UHE/vendor/entt/include
     ${CMAKE_SOURCE_DIR}/UHE/vendor/volk
     ${CMAKE_SOURCE_DIR}/UHE/vendor/VulkanMemoryAllocator/include
@@ -84,9 +109,10 @@ elseif(UNIX)
 endif()
 target_compile_definitions(scene_test PRIVATE $<$<CONFIG:Debug>:UHE_DEBUG>)
 
-# Real box2d + Jolt + fastgltf (same vendored targets the engine uses;
-# fastgltf is needed for headers pulled in via Components.h -> LoadModel.h).
-target_link_libraries(scene_test PRIVATE box2d Jolt fastgltf::fastgltf Vulkan::Vulkan lua glfw)
+# Real box2d + Jolt + the loader's fastgltf, meshoptimizer and KTX2 transcoder
+# (the same vendored targets the engine uses).
+target_link_libraries(scene_test PRIVATE box2d Jolt fastgltf::fastgltf meshoptimizer basisu_transcoder Vulkan::Vulkan
+                      lua glfw)
 
 if(MSVC)
     target_compile_options(scene_test PRIVATE /utf-8)

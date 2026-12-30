@@ -201,6 +201,9 @@ Ref<Font2D> Font2D::Get(const std::string& ttfPath, u32 genSizePx)
     if (it != s_Cache.end())
         return it->second;
 
+    // A font is its atlas texture; with no device (a headless server) nothing draws text.
+    if (!Renderer::HasDevice())
+        return nullptr;
     Ref<Font2D> font = CreateRef<Font2D>(ttfPath, genSizePx);
     if (!font->IsValid())
     {
@@ -216,7 +219,7 @@ Ref<Font2D> Font2D::GetDefault()
 {
     if (!s_DefaultFont)
     {
-        s_DefaultFont = Get((FileSystem::Get().GetRootPath() / "assets/Inter/static/Inter_18pt-Bold.ttf").string());
+        s_DefaultFont = Get((FileSystem::Get().GetEngineAssetPath() / "Inter/static/Inter_18pt-Bold.ttf").string());
     }
     return s_DefaultFont;
 }

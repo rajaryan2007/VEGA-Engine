@@ -132,23 +132,32 @@ int main()
     }
 
     // ── the game window ─────────────────────────────────────────────────────
-    reloaded.Window = {.Title = "Snake!", .Width = 1600, .Height = 900, .Mode = WindowMode::Borderless, .VSync = false};
+    reloaded.Window = {.Title = "Snake!",
+                       .Width = 1600,
+                       .Height = 900,
+                       .Mode = WindowMode::Borderless,
+                       .VSync = false,
+                       .RenderScale = 0.75f};
     Check(Project::Save(reloaded, &error), "window: saved with the manifest");
     ProjectInfo windowed;
     Check(Project::Load(gameRoot, windowed, &error) && windowed.Window.Title == "Snake!" &&
               windowed.Window.Width == 1600 && windowed.Window.Height == 900 &&
-              windowed.Window.Mode == WindowMode::Borderless && !windowed.Window.VSync,
+              windowed.Window.Mode == WindowMode::Borderless && !windowed.Window.VSync &&
+              windowed.Window.RenderScale == 0.75f,
           "window: every field round-trips");
 
     const fs::path oddWindow = sandbox / "windows" / "OddWindow"; // not in the scanned folder
     WriteFile(oddWindow / Project::kManifestName, "Project:\n  Name: Odd\n  Window:\n    Width: 0\n"
-                                                  "    Height: 999999\n    Mode: FULLSCREEN\n    VSync: maybe\n");
+                                                  "    Height: 999999\n    Mode: FULLSCREEN\n    VSync: maybe\n"
+                                                  "    RenderScale: 0.1\n");
     ProjectInfo odd;
     Check(Project::Load(oddWindow, odd, &error), "window: an odd block still loads");
     Check(odd.Window.Width == ProjectWindowSettings::kMinSize && odd.Window.Height == ProjectWindowSettings::kMaxSize,
           "window: sizes are clamped");
     Check(odd.Window.Mode == WindowMode::Fullscreen, "window: the mode is read in any case");
     Check(odd.Window.VSync, "window: an unreadable value keeps its default");
+    Check(odd.Window.RenderScale == ProjectWindowSettings::kMinRenderScale,
+          "window: a render scale below the floor is raised to it");
     Check(ParseWindowMode("Exclusive", WindowMode::Windowed) == WindowMode::Windowed,
           "window: an unknown mode falls back");
 
@@ -443,15 +452,23 @@ int main()
         Check(!fs::exists(out / "libslang-compiler.so"), "export: linker-name stand-ins do not");
         Check(!fs::exists(out / "uhe_shaderc"), "export: other tools in the build folder do not");
         Check(fs::exists(out / "THIRD_PARTY_NOTICES.txt"), "export: the third-party licenses beside the runtime ship");
-        Check(fs::exists(out / "assets/shaders/Basic3D.vertex.default.spv") &&
-                  fs::exists(out / "assets/shaders/variants.txt") && fs::exists(out / "assets/model/hero.glb"),
+        Check(fs::exists(out / GameExporter::kEngineFolderName / "shaders/Basic3D.vertex.default.spv") &&
+                  fs::exists(out / GameExporter::kEngineFolderName / "shaders/variants.txt") &&
+                  fs::exists(out / GameExporter::kEngineFolderName / "model/hero.glb"),
               "export: engine assets ship, compiled shaders included");
-        Check(!fs::exists(out / "assets/shaders/Basic3D.slang"), "export: shader sources do not ship");
-        Check(!fs::exists(out / "assets/model/unused.glb") && !fs::exists(out / "Assets/Big/Unused.glb"),
+        Check(!fs::exists(out / GameExporter::kEngineFolderName / "shaders/Basic3D.slang"),
+              "export: shader sources do not ship");
+        Check(!fs::exists(out / GameExporter::kEngineFolderName / "model/unused.glb") &&
+                  !fs::exists(out / "Assets/Big/Unused.glb"),
               "export: unreferenced assets do not ship");
         Check(fs::exists(out / Project::kManifestName) && fs::exists(out / "Assets/Scenes/Pond.unhuman") &&
                   fs::exists(out / "Assets/Models/Ground Mesh.bin"),
               "export: the project's manifest and assets ship");
+        {
+            std::error_code ec;
+            Check(!fs::equivalent(out / GameExporter::kEngineFolderName, out / Project::kAssetFolderName, ec) && !ec,
+                  "export: engine and project assets ship in distinct folders, on any filesystem");
+        }
         Check(report.Warnings.size() == 3, "export: the collector's warnings reach the report");
         Check(fs::exists(out / GameExporter::kMarkerName), "export: the folder is marked as an export");
 
@@ -498,7 +515,8 @@ int main()
             Check(fs::exists(game / "Assets/Sounds/splash.wav.uheaudio") &&
                       !fs::exists(game / "Assets/Sounds/splash.wav") && cookedReport.SoundsCooked == 1,
                   "export: a WAV a script names ships cooked to PCM");
-            Check(fs::exists(game / "assets/model/hero.glb") && !fs::exists(game / "assets/model/hero.glb.uhemodel") &&
+            Check(fs::exists(game / GameExporter::kEngineFolderName / "model/hero.glb") &&
+                      !fs::exists(game / GameExporter::kEngineFolderName / "model/hero.glb.uhemodel") &&
                       std::any_of(cookedReport.Warnings.begin(), cookedReport.Warnings.end(), [](const std::string& w)
                                   { return w.find("hero.glb was not cooked") != std::string::npos; }),
                   "export: a model that fails to cook ships as glTF, with a warning");
@@ -714,8 +732,8 @@ int main()
         options.AllAssets = true;
         report = GameExporter::Export(pond, options);
         Check(report.Ok && fs::exists(options.OutputDir / "Assets/Big/Unused.glb") &&
-                  fs::exists(options.OutputDir / "assets/model/unused.glb") &&
-                  !fs::exists(options.OutputDir / "assets/shaders/Basic3D.slang"),
+                  fs::exists(options.OutputDir / GameExporter::kEngineFolderName / "model/unused.glb") &&
+                  !fs::exists(options.OutputDir / GameExporter::kEngineFolderName / "shaders/Basic3D.slang"),
               "export: AllAssets copies every asset but shader sources");
         options.AllAssets = false;
 

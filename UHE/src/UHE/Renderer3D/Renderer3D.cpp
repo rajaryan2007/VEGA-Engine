@@ -372,7 +372,7 @@ void Renderer3D::CreateShaderResources()
     auto& device = Renderer::GetDevice();
     ShaderCache& library = ShaderCache::Get();
 
-    const std::filesystem::path shaderDir = FileSystem::Get().GetRootPath() / "assets/shaders";
+    const std::filesystem::path shaderDir = FileSystem::Get().GetEngineAssetPath() / "shaders";
 
     // "no_entity_id" is Basic3D.slang with UHE_NO_ENTITY_ID: the swapchain pass has
     // a single colour attachment, and a fragment output with no matching
@@ -913,6 +913,8 @@ void Renderer3D::SubmitMesh(const RD3d::Mesh& mesh, const glm::mat4& transform, 
     static_assert(sizeof(PushConstants) == 208, "PushConstants must stay byte-identical to the Slang struct");
     static_assert(offsetof(PushConstants, materialBufferIndex) == 168,
                   "materialBufferIndex offset must match the Slang layout");
+    static_assert(sizeof(PushConstants) <= RHI::kRequiredPushConstantBytes,
+                  "device selection must require the bytes this block uses: raise RHI::kRequiredPushConstantBytes");
 
     // The pipeline's range came from the shader's reflection, so this is where a
     // host struct that drifted from the Slang one shows up -- before the upload

@@ -78,6 +78,11 @@ ProjectWindowSettings RuntimeLayer::ResolveWindow(const ProjectInfo* project)
         window.VSync = false;
     window.Width = size("width", window.Width);
     window.Height = size("height", window.Height);
+    const std::string scale = CommandLine::GetValue("renderscale");
+    char* end = nullptr;
+    const float value = std::strtof(scale.c_str(), &end);
+    if (!scale.empty() && *end == '\0')
+        window.RenderScale = std::clamp(value, ProjectWindowSettings::kMinRenderScale, 1.0f);
     return window;
 }
 
@@ -108,11 +113,12 @@ void RuntimeLayer::OnAttach()
     window.SetVSync(settings.VSync);
     if (settings.Mode != WindowMode::Windowed)
         window.SetWindowMode(settings.Mode);
+    m_RenderScale = settings.RenderScale;
     m_Width = window.GetWidth();
     m_Height = window.GetHeight();
     if (!m_Project)
         return;
-    Project::Mount(*m_Project, FileSystem::Get().GetRootPath() / "assets");
+    Project::Mount(*m_Project, FileSystem::Get().GetEngineAssetPath());
     // An export lists every asset with its stable ID (issue #45); a project run
     // from its own folder has no manifest and IDs are made as assets load.
     if (const auto manifest = m_Project->AssetPath / AssetCatalog::kManifestName; std::filesystem::exists(manifest))
@@ -128,8 +134,8 @@ void RuntimeLayer::OnAttach()
         else
             UHE_CORE_WARN("Runtime: {0}", error);
     }
-    UHE_CORE_INFO("Runtime: project '{0}', {1}x{2} {3}, VSync {4}", m_Project->Name, settings.Width, settings.Height,
-                  WindowModeName(settings.Mode), settings.VSync ? "on" : "off");
+    UHE_CORE_INFO("Runtime: project '{0}', {1}x{2} {3}, VSync {4}, render scale {5}", m_Project->Name, settings.Width,
+                  settings.Height, WindowModeName(settings.Mode), settings.VSync ? "on" : "off", settings.RenderScale);
 
     std::filesystem::path scenePath = CommandLine::GetValue("scene");
     if (scenePath.empty())
@@ -174,6 +180,7 @@ void RuntimeLayer::DeclareFrame(Timestep ts)
     SceneRenderer::Desc desc;
     desc.Width = backbuffer.Width;
     desc.Height = backbuffer.Height;
+    desc.RenderScale = m_RenderScale;
     desc.SceneData = m_Scene;
     desc.Runtime = true;
     desc.Lit = true;

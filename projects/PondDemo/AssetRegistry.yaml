@@ -1,0 +1,87 @@
+# Stable asset IDs (UHE, issue #45). Generated; commit it with the project.
+Assets:
+  - ID: 14829689793675406970
+    Path: Models/Grass0.bin
+    Type: data
+    Size: 0
+    Hash: e583babff2d95891
+  - ID: 5173071977805554688
+    Path: Models/Grass0.gltf
+    Type: model
+    Size: 0
+    Hash: 20fcea0359a90f1c
+  - ID: 12133539380715460432
+    Path: Models/Grass1.bin
+    Type: data
+    Size: 0
+    Hash: 8f6bf635b931ecc6
+  - ID: 800751277723176899
+    Path: Models/Grass1.gltf
+    Type: model
+    Size: 0
+    Hash: 15983f2e9e266fc5
+  - ID: 7271227969651917051
+    Path: Models/Grass2.bin
+    Type: data
+    Size: 0
+    Hash: 1051009611aef509
+  - ID: 12488968647929833354
+    Path: Models/Grass2.gltf
+    Type: model
+    Size: 0
+    Hash: 7ef607197d89543f
+  - ID: 3002031502566059598
+    Path: Models/Grass3.bin
+    Type: data
+    Size: 0
+    Hash: d68cb2a22d4366e3
+  - ID: 15162484667382813168
+    Path: Models/Grass3.gltf
+    Type: model
+    Size: 0
+    Hash: fb0ed95b5f7b7a08
+  - ID: 11831388969481340398
+    Path: Models/Ground.bin
+    Type: data
+    Size: 0
+    Hash: 2ec9514a73f5b5c9
+  - ID: 18361402808350881493
+    Path: Models/Ground.gltf
+    Type: model
+    Size: 0
+    Hash: 999329cca2c5de1d
+  - ID: 13731980898581297278
+    Path: Models/Pine.bin
+    Type: data
+    Size: 0
+    Hash: 6c2f132eca42dd09
+  - ID: 702721740908330715
+    Path: Models/Pine.gltf
+    Type: model
+    Size: 0
+    Hash: 6c42473bcf770493
+  - ID: 4103852676616637370
+    Path: Models/Reeds.bin
+    Type: data
+    Size: 0
+    Hash: e0aa18c8268f894e
+  - ID: 14268743567561115585
+    Path: Models/Reeds.gltf
+    Type: model
+    Size: 0
+    Hash: 08408f0651067e53
+  - ID: 2289375796487931342
+    Path: Models/Rock.bin
+    Type: data
+    Size: 0
+    Hash: b3e73387af8db94a
+  - ID: 3823107097500486275
+    Path: Models/Rock.gltf
+    Type: model
+    Size: 0
+    Hash: 60b23b028137a051
+  - ID: 8449853794279845064
+    Path: Scenes/Pond.unhuman
+    Type: scene
+    Size: 0
+    Hash: 51a87b97f2369a3a

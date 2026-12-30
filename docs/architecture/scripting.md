@@ -18,11 +18,19 @@ What a script is given, and what happens around it:
 |---|---|---|
 | The VM, sandbox and bindings | `Scripting/ScriptEngine.{h,cpp}` | One `sol::state`, main thread, opened by `Application` |
 | Attachment | `ScriptComponent` in `Scene/Components.h` | `ScriptPath` (project-relative), `Enabled`, runtime `RuntimeIndex` |
-| Lifecycle | `OnCreate(self)`, `OnUpdate(self, dt)`, `OnDestroy(self)` | Driven from `Scene::OnUpdateEditorSimulation` / `OnUpdateRuntimeSimulation` |
+| Lifecycle | `OnCreate(self)`, `OnUpdate(self, dt)`, `OnFrame(self, dt)`, `OnDestroy(self)` | Driven from `Scene::OnUpdateEditorSimulation` / `OnUpdateRuntimeSimulation`. `OnUpdate` runs each fixed tick, with the tick's `dt`; `OnFrame` once per rendered frame after that frame's ticks, with the frame's time, for what follows the display (mouse look, a held weapon, the HUD). A frame can run no tick or several, so nothing a run's outcome depends on goes in `OnFrame` |
 | `self` | a table per instance | Keeps the script's own fields; carries the entity methods through a shared metatable |
 | Entity API | `GetName`/`SetName`, `GetPosition`/`SetPosition`/`Translate`, `GetRotation`/`SetRotation`, `GetScale`/`SetScale`, `GetID`, `IsValid`, `Destroy`, `Spawn`, `Find` | Every call re-resolves the entity through the registry, so a destroyed entity answers "invalid" instead of reading freed memory |
-| Rigid bodies | `HasRigidBody`, `Get`/`SetLinearVelocity`, `Get`/`SetAngularVelocity`, `ApplyForce` | What makes a script a controller rather than a cutscene |
-| Engine API | `Log.{info,warn,error}`, `Input.IsKeyPressed`, `Input.IsMouseButtonPressed`, `Input.GetMousePosition` | Input checks for a window first, so a headless run answers `false` instead of asking GLFW about a null context |
+| Rigid bodies | `HasRigidBody`, `Get`/`SetLinearVelocity`, `Get`/`SetAngularVelocity`, `ApplyForce`, `ApplyTorque` | What makes a script a controller rather than a cutscene. Force and torque are world-space and act for one tick. `SetPosition`, `SetRotation` and `Translate` on an entity with a running 3D body teleport the body too (`Physics::SetBodyPose`): the next tick would otherwise put the entity back where its body is, or leave a sleeping body behind |
+| Robot sensors and joints | `GetIMU`, `Raycast(dx, dy, dz, maxRange)`, `Scan{beams, fov, channels, minElevation, maxElevation, maxRange}`, `SetJointMotor`, `GetJointPosition`/`GetJointVelocity` | Read from the last tick. Rays and scans start at the entity, in its own frame (forward -Z), past its own body; angles are radians. `Scan` returns one array of `beams * channels` ranges, the lowest channel first, each channel's beams counter-clockwise from the right edge (from behind for a full turn); a beam that hits nothing reads `maxRange` (default 30). A scan of no beams, or of more than 65536 rays, is `nil`. Shared with the C API (`Physics::ScanLidar`) |
+| Contact hooks | `OnCollisionEnter(self, other, contact)`, `OnCollisionExit(self, other)`, `OnTriggerEnter(self, other)`, `OnTriggerExit(self, other)` | Called on both entities' scripts after each physics tick, from `Scene::GetContactEvents`. `other` is an entity like `Find` returns; `contact` has the world `point`, the `normal` pointing away from `other` and the impact `speed`. A body pair enters once and exits once; a sensor body (`IsSensor`) gives the trigger hooks instead. A call naming an entity destroyed since, by a hook earlier in the tick too, is skipped |
+| Templates and visibility | `Instantiate(template, position?, rotation?)`, `SetEnabled`/`IsEnabled` | `Instantiate` copies an entity and everything under it (`Scene::DuplicateEntity`) into a shown root at the given pose (the template's world pose by default); references inside the tree name the copies, 3D bodies are built and scripts started before it returns. A disabled entity (`TagComponent::Enabled`, saved only when off) and its children are not drawn or lit, have no 3D body (a 2D one is disabled) and run no script; shown again, its body is built where it stands |
+| Skeletal animation | `PlayAnimation(clip, fadeSeconds)`, `SeekAnimation(seconds)` | Seek samples the current clip and holds that pose until another seek or play. It returns false without a current clip, for a non-finite time, or when an animation graph owns playback |
+| Calling another script | `other:Call("Name", ...)` | Runs a function the other entity's script defines, with that script's `self`, protected like a hook, and returns its results. A missing function, a stopped script or an error returns nothing; the error disables the callee, not the caller |
+| Aiming | `GetWorldPosition`, `GetForward`/`GetRight`/`GetUp`, `RaycastWorld(origin, direction, maxRange, ignore?)` | World-space position and axes through the parents (forward is -Z), so a gun under a camera aims where the camera looks; `GetPosition` stays relative to the parent. `RaycastWorld` returns distance, entity, point and normal, or `nil` |
+| Lights and camera | `SetLightIntensity`/`GetLightIntensity`, `SetLightColor(r, g, b)`, `SetFieldOfView`/`GetFieldOfView` | Whichever light the entity has (point, spot, directional, area); a field of view is in degrees |
+| Sound | `PlaySound(path, {volume, pitch, loop, position})`, `StopSound(handle)`, `self:PlayAudio()`/`StopAudio()` | A voice with a `position` is 3D, heard from the primary camera; the voices a scene's scripts started stop with it. `PlayAudio` drives the entity's `AudioSourceComponent`. Without an audio device `PlaySound` returns `nil` |
+| Engine API | `Log.{info,warn,error}`, `Input.IsKeyPressed`, `Input.IsMouseButtonPressed`, `Input.GetMousePosition`, `Input.GetMouseDelta`, `Input.GetMouseWheel`, `Input.SetCursorLocked`/`IsCursorLocked` | Input checks for a window first, so a headless run answers `false` and zeros instead of asking GLFW about a null context. In `OnUpdate` the mouse and wheel deltas are the motion since the previous tick, so each movement is read once however many ticks a frame runs; in `OnFrame` they are the frame's. In editor Play they are zero unless the viewport has the focus, and a locked cursor lets go on Escape, on losing the focus and when Play stops |
 | Hot reload | `ScriptEngine::Tick` | Source mtimes polled four times a second from the scene step; an edit recompiles and re-runs `OnCreate`. The editor and the sandbox enable it, **File > Reload Scripts** forces it |
 | Editor view | `Editor/src/Panel/ScriptsPanel.{h,cpp}` | One row per attached script, fed by `ScriptEngine::Instances(Scene&)`; `ReloadEntity` backs the per-row Reload button |
 | Errors | every call is a protected call | Logged with the chunk name and a traceback, the instance is disabled, the frame continues |
@@ -48,8 +56,10 @@ Deviations from the design below, all deliberate:
   is itself; the shared globals and plain library tables behind it are
   read-only proxies, `rawset` is removed and the string and entity metatables
   are hidden, so one script cannot patch what another sees.
-- **`GetID` returns a string.** An entity id is a random 64-bit UUID and a Lua
-  integer is signed, so half of them cannot be represented as a number.
+- **`GetID` returns a string.** An entity id is a 64-bit UUID and a Lua
+  integer is signed, so half of them cannot be represented as a number. An
+  entity a script spawns gets one derived from the scene's seed, so a run that
+  spawns gives its entities the same ids every time.
 
 A working example ships with the editor's assets
 (`UHE_EDITOR/assets/scripts/orbit.lua`): attach it to an entity with the inspector
@@ -193,9 +203,21 @@ The sandbox does not open `io`, `os`, `package` or `debug` (except possibly
 `debug.traceback`), and removes `loadfile`, `dofile` and `load`. Only `math`,
 `string`, `table`, `utf8` and `coroutine`, plus the engine API, are reachable.
 
-For determinism, note that `pairs()` iteration order is not stable. Either
-document that ordered iteration uses arrays, or provide a deterministic iterator.
-Scripts should read time from the engine, not the wall clock.
+`math.random` is not Lua's clock-seeded generator. Each script instance has its
+own `math` table whose `random` and `randomseed` draw from a stream of their own:
+upstream's xoshiro256** with Lua 5.4's arguments, ranges and errors, seeded from
+the scene's seed (`Scene::SetSeed`, 0 unless set) and the entity's UUID through
+SplitMix64. Adding a script elsewhere does not change an instance's numbers, a
+hot reload starts its stream again, `math.randomseed(n)` gives the numbers stock
+Lua gives for `n`, and `math.randomseed()` with no argument goes back to the
+engine's seed instead of the clock. Code run outside an instance (`Run`) shares
+one stream seeded with 0.
+
+`pairs()` order is not part of the language, but in this build it repeats:
+the vendored Lua fixes its string hash seed (`UHE/vendor/lua/README.vendor.md`),
+so string keys are visited in the same order in every process. Keys that are
+tables, functions or userdata still hash by address; iterate an array when the
+order matters. Scripts should read time from the engine, not the wall clock.
 
 ## Hot reload
 

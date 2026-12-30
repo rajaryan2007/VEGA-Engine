@@ -28,6 +28,7 @@
 #include "UHE/Core/Console.h"
 #include "UHE/Debug/RenderDoc.h"
 #include "UHE/Math/Math.h"
+#include "UHE/Physics/UrdfImport.h"
 #include "UHE/RHI/FrameGraph/FrameGraph.h"
 #include "UHE/RHI/RHICommandBuffer.h"
 #include "UHE/RHI/RHITexture.h"
@@ -128,10 +129,10 @@ void Editor::OnAttach()
                    selected.GetComponent<TagComponent>().Tag + " -> " + path);
         });
 
-    auto rootPath = FileSystem::Get().GetRootPath();
-    m_IconPlay = Texture2D::Create((rootPath / "assets/icon/play.png").string());
-    m_IconPause = Texture2D::Create((rootPath / "assets/icon/pause.png").string());
-    m_IconStop = Texture2D::Create((rootPath / "assets/icon/stop.png").string());
+    const std::filesystem::path& engineAssets = FileSystem::Get().GetEngineAssetPath();
+    m_IconPlay = Texture2D::Create((engineAssets / "icon/play.png").string());
+    m_IconPause = Texture2D::Create((engineAssets / "icon/pause.png").string());
+    m_IconStop = Texture2D::Create((engineAssets / "icon/stop.png").string());
 
     // An explicit -new-project or -project wins. Otherwise the most recent project that is still
     // on disk is reopened, so relaunching the editor lands back in the project
@@ -452,29 +453,11 @@ void Editor::OnUpdate(UHE::Timestep ts)
     // which samples the scene colour this pass renders.
     DeclareSceneGraphPass(renderTs, runtimeScene);
 
-    // The editor camera is the listener while editing; playing uses the scene's
-    // primary camera so 3D audio follows what the player sees.
-    glm::vec3 listenerPosition = m_EditorCamera.GetPosition();
-    glm::vec3 listenerForward = m_EditorCamera.GetForwardDirection();
-    glm::vec3 listenerUp = m_EditorCamera.GetUpDirection();
-
-    if (runtimeScene && m_ActiveScene)
-    {
-        Entity cameraEntity = m_ActiveScene->GetPrimaryCameraEntity();
-        if (cameraEntity && cameraEntity.HasComponent<TransformComponent>())
-        {
-            const glm::mat4 world = m_ActiveScene->GetWorldSpaceTransformMatrix(cameraEntity);
-            listenerPosition = glm::vec3(world[3]);
-            const glm::vec3 forward = -glm::vec3(world[2]);
-            const glm::vec3 up = glm::vec3(world[1]);
-            if (glm::length(forward) > 0.0001f)
-                listenerForward = glm::normalize(forward);
-            if (glm::length(up) > 0.0001f)
-                listenerUp = glm::normalize(up);
-        }
-    }
-
-    Audio::AudioEngine::SetListenerPosition(listenerPosition, listenerForward, listenerUp);
+    // The editor camera is the listener while editing; a running scene puts it
+    // at its primary camera itself (Scene::OnUpdateRuntimeSimulation).
+    if (!runtimeScene)
+        Audio::AudioEngine::SetListenerPosition(m_EditorCamera.GetPosition(), m_EditorCamera.GetForwardDirection(),
+                                                m_EditorCamera.GetUpDirection());
 
     // The swapchain scope belongs to the frame graph now (§14 step 5): the
     // ImGui pass declares it Undefined→ColorAttachment→Present and the
@@ -746,6 +729,7 @@ void Editor::OnSceneStop()
 
     m_HoverdEntity = {};
     m_StepRequested = false;
+    Input::SetCursorLocked(false);
     m_ActiveScene->OnRuntimeStop();
     m_SceneState = SceneState::Edit;
 
@@ -1112,6 +1096,28 @@ void Editor::OpenScene()
     }
 }
 
+void Editor::ImportUrdf()
+{
+    if (!m_Project)
+        return;
+    const std::string file = FileDialogs::OpenFile("URDF robot (*.urdf)\0*.urdf\0", ProjectAssetPath().string());
+    if (file.empty())
+        return;
+    Physics::UrdfImportOptions options;
+    options.ModelFolder = m_Project->AssetPath / "Models";
+    options.AssetRoot = m_Project->AssetPath;
+    std::string error;
+    Entity robot = Physics::ImportUrdf(*m_ActiveScene, file, options, error);
+    if (!robot)
+    {
+        UHE_CORE_ERROR("Import URDF: {0}", error);
+        Notify(NotificationCenter::Kind::Error, "Could not import URDF", error);
+        return;
+    }
+    m_SceneHireacyPanel.SetSelectedEntity(robot);
+    Notify(NotificationCenter::Kind::Success, "Imported robot", robot.GetComponent<TagComponent>().Tag);
+}
+
 void Editor::OpenScene(const std::filesystem::path& path, bool notify)
 {
     m_SequencerPanel.EndPreview();
@@ -1170,7 +1176,7 @@ void Editor::SetProject(ProjectInfo info, bool starterScene)
     // "game:" -> the project's Assets folder, "engine:" -> the folder shipped
     // next to the binary. Mounting the project last keeps it ahead of the engine
     // assets, so a project can shadow an engine file by name.
-    Project::Mount(info, FileSystem::Get().GetRootPath() / "assets");
+    Project::Mount(info, FileSystem::Get().GetEngineAssetPath());
 
     m_Project = std::move(info);
     m_ShowLauncher = false;
@@ -1648,7 +1654,7 @@ void Editor::ExportGame()
     options.OutputDir = folder;
     // The runtime is built next to the editor, into the same folder.
     options.RuntimeDir = CommandLine::GetExecutablePath().parent_path();
-    options.EngineAssets = FileSystem::Get().GetRootPath() / "assets";
+    options.EngineAssets = FileSystem::Get().GetEngineAssetPath();
     // The game loads cooked models, never glTF, with its images as KTX2.
     Cook::TextureCookOptions textures;
     textures.CacheDir = m_Project->RootPath / ".uhecache" / "textures"; // re-exports encode only what changed
@@ -1879,6 +1885,16 @@ void Editor::OnImGuiRender()
 
     m_ViewPortFocused = ImGui::IsWindowFocused();
     m_ViewPortHover = ImGui::IsWindowHovered();
+    // The game in Play owns the mouse only while its viewport has the focus:
+    // its mouse look reads nothing and its cursor lock lets go otherwise.
+    Input::SetGameFocus(m_SceneState == SceneState::Play && m_ViewPortFocused);
+    // A locked cursor still moves GLFW's virtual cursor, which wanders over the
+    // panels: the player firing would click a button or take the focus off the
+    // viewport. The editor ignores the mouse until the game lets it go.
+    if (m_SceneState == SceneState::Play && Input::IsCursorLocked())
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouse;
+    else
+        ImGui::GetIO().ConfigFlags &= ~ImGuiConfigFlags_NoMouse;
     Application::Get().GetImguiLayer()->SetBlockEvent(m_CommandPalette.IsOpen() ||
                                                       (!m_ViewPortFocused && !m_ViewPortHover));
 
@@ -2199,6 +2215,8 @@ std::vector<CommandPalette::Command> Editor::BuildCommands()
     add("New Scene", "File", "Ctrl+N", true, [this] { NewScene(); });
     add("Open Scene...", "File", "Ctrl+O", true, [this] { OpenScene(); });
     add("Save Scene As...", "File", "Ctrl+S", true, [this] { SaveSceneAs(); });
+    add("Import URDF...", "File", "", m_Project.has_value() && m_SceneState == SceneState::Edit,
+        [this] { ImportUrdf(); });
     add("Export Game...", "File", "", m_Project.has_value(), [this] { ExportGame(); });
     add("Open Project...", "File", "", true,
         [this]
@@ -2304,6 +2322,10 @@ void Editor::DrawMainMenuBar()
             OpenScene();
         if (ImGui::MenuItem("Save Scene As...", "Ctrl+S"))
             SaveSceneAs();
+        // Its visuals are written into the project, and Play would drop what it adds.
+        if (ImGui::MenuItem("Import URDF...", nullptr, false,
+                            m_Project.has_value() && m_SceneState == SceneState::Edit))
+            ImportUrdf();
         ImGui::Separator();
         if (ImGui::MenuItem("Open Project..."))
         {
@@ -2964,6 +2986,13 @@ void Editor::DrawPreferencesContent()
         }
         ImGui::SameLine();
         changed |= ImGui::Checkbox("VSync##GameVSync", &window.VSync);
+
+        ImGui::SetNextItemWidth(160.0f);
+        ImGui::SliderFloat("Render scale##GameRenderScale", &window.RenderScale, ProjectWindowSettings::kMinRenderScale,
+                           1.0f, "%.2f");
+        changed |= ImGui::IsItemDeactivatedAfterEdit();
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Share of the window's resolution the game draws its 3D scene at; the UI stays sharp");
 
         if (changed)
         {

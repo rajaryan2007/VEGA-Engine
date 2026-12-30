@@ -38,6 +38,8 @@ public:
 
     inline Window& GetWindow() { return *m_Window; }
     inline static Application& Get() { return *s_instance; }
+    /// @brief Whether an Application, and with it the main window, exists: not in a server or a test.
+    [[nodiscard]] static bool Exists() { return s_instance != nullptr; }
 
 private:
     bool OnWindowClose(WindowCloseEvent& e);

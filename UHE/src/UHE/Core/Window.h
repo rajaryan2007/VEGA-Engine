@@ -68,6 +68,7 @@ public:
 
     // Lock/hide cursor for FPS-style mouse look
     virtual void SetCursorLocked(bool locked) = 0;
+    [[nodiscard]] virtual bool IsCursorLocked() const = 0;
 
     // Display mode
     /**

@@ -1,0 +1,367 @@
+# Stable asset IDs (UHE, issue #45). Generated; commit it with the project.
+Assets:
+  - ID: 7693716518614266809
+    Path: Models/Forest.bin
+    Type: data
+    Size: 0
+    Hash: 26ca4eb471396633
+  - ID: 624483458518682799
+    Path: Models/Forest.gltf
+    Type: model
+    Size: 0
+    Hash: 0cc83c49a771b43b
+  - ID: 9143184860000181393
+    Path: Models/Plants.bin
+    Type: data
+    Size: 0
+    Hash: 6926cea942d4386d
+  - ID: 16802031454179331629
+    Path: Models/Plants.gltf
+    Type: model
+    Size: 0
+    Hash: b192bcfb9699abd5
+  - ID: 7627485400791845948
+    Path: Models/Props.bin
+    Type: data
+    Size: 0
+    Hash: ef07608e8f2e6b3f
+  - ID: 13299744654462129088
+    Path: Models/Props.gltf
+    Type: model
+    Size: 0
+    Hash: 645b7b3ab53f9086
+  - ID: 6263183190581158279
+    Path: Models/Terrain.bin
+    Type: data
+    Size: 0
+    Hash: 9b17f126239b110b
+  - ID: 709110005441461002
+    Path: Models/Terrain.gltf
+    Type: model
+    Size: 0
+    Hash: 9539bf0dfcdf8ce7
+  - ID: 5201573770203474089
+    Path: Models/textures/boulder_01_arm_2k.png
+    Type: texture
+    Size: 0
+    Hash: 866c5019d21c4609
+  - ID: 14292739799704726378
+    Path: Models/textures/boulder_01_diff_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: e97db35a28b88c0f
+  - ID: 7829372595634433366
+    Path: Models/textures/boulder_01_nor_gl_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: 955956b5741d8812
+  - ID: 3720170460138019110
+    Path: Models/textures/brown_mud_leaves_01_arm_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: ed7354f53714e338
+  - ID: 13740656765296122499
+    Path: Models/textures/brown_mud_leaves_01_diff_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: bcd05902166da1b2
+  - ID: 2931099023857046627
+    Path: Models/textures/brown_mud_leaves_01_nor_gl_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: c0acf734effab456
+  - ID: 2117194296207107678
+    Path: Models/textures/dead_tree_trunk_arm_2k.png
+    Type: texture
+    Size: 0
+    Hash: d2b3493fd7e9784b
+  - ID: 7850611807390349518
+    Path: Models/textures/dead_tree_trunk_diff_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: 7d1ed94fb85dcb1d
+  - ID: 7714746483302611913
+    Path: Models/textures/dead_tree_trunk_nor_gl_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: a6a7100374ead90b
+  - ID: 5381228603841134037
+    Path: Models/textures/dry_branches_medium_01_arm_2k.png
+    Type: texture
+    Size: 0
+    Hash: 93129d442a7fd68c
+  - ID: 9072312573827369370
+    Path: Models/textures/dry_branches_medium_01_diff_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: edbe0df01b5f0c2b
+  - ID: 6871343503306540471
+    Path: Models/textures/dry_branches_medium_01_nor_gl_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: 4d9deb4b499e5c2a
+  - ID: 5282751804714081985
+    Path: Models/textures/fern_02_arm_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: a9ba8e2ca337a290
+  - ID: 14589145144515917370
+    Path: Models/textures/fern_02_diff_2k_rgba.png
+    Type: texture
+    Size: 0
+    Hash: b4a505f6e966a664
+  - ID: 14533823594325132594
+    Path: Models/textures/fern_02_nor_gl_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: 71a05bae750ffc8d
+  - ID: 16255183792949567842
+    Path: Models/textures/fir_tree_01_bark_arm_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: ebd47ffbb97a5e84
+  - ID: 2319675459487529581
+    Path: Models/textures/fir_tree_01_bark_diff_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: 948fb904ad3cd749
+  - ID: 13855839026761405052
+    Path: Models/textures/fir_tree_01_bark_nor_gl_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: 4605c1fa26541ccd
+  - ID: 14107147504097982668
+    Path: Models/textures/fir_tree_01_twig_arm_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: 95930f26d66ef7a7
+  - ID: 16701508932359296324
+    Path: Models/textures/fir_tree_01_twig_diff_2k_rgba.png
+    Type: texture
+    Size: 0
+    Hash: fbf33f67a477bc1d
+  - ID: 4458557596648646325
+    Path: Models/textures/fir_tree_01_twig_nor_gl_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: 6bade114568bfbd5
+  - ID: 9454093873966553495
+    Path: Models/textures/forest_ground_04_arm_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: abe50db1012bce9c
+  - ID: 1180545674693724714
+    Path: Models/textures/forest_ground_04_diff_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: a099d52a4faf9c1f
+  - ID: 15620769894492620631
+    Path: Models/textures/forest_ground_04_nor_gl_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: 34389450ce34f468
+  - ID: 9710968444430234298
+    Path: Models/textures/forest_leaves_02_arm_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: 0d8ce1abb1c866c6
+  - ID: 12758855516751904173
+    Path: Models/textures/forest_leaves_02_diffuse_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: 7c9c6dd6137b9a65
+  - ID: 6039709435270385423
+    Path: Models/textures/forest_leaves_02_nor_gl_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: 015af37aa49b1c1b
+  - ID: 15176996506320888181
+    Path: Models/textures/grass_medium_01_arm_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: 4a48c3c57362348c
+  - ID: 6561459916224527031
+    Path: Models/textures/grass_medium_01_diff_2k_rgba.png
+    Type: texture
+    Size: 0
+    Hash: ffed376954e5bc13
+  - ID: 15597922752151681989
+    Path: Models/textures/grass_medium_01_nor_gl_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: ba68ab13ee65753f
+  - ID: 15053524715132985614
+    Path: Models/textures/grass_medium_02_arm_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: c36cfb1768bb15bf
+  - ID: 2718103425088818805
+    Path: Models/textures/grass_medium_02_diff_2k_rgba.png
+    Type: texture
+    Size: 0
+    Hash: 4d3e290d9f0a4491
+  - ID: 408561329732054143
+    Path: Models/textures/grass_medium_02_nor_gl_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: fc44708edbfbf9e5
+  - ID: 6310978439408793427
+    Path: Models/textures/mountainside_arm_2k.png
+    Type: texture
+    Size: 0
+    Hash: 028346e5999346b8
+  - ID: 5801941330863270451
+    Path: Models/textures/mountainside_diff_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: 2a6431641540a077
+  - ID: 9642800504924232024
+    Path: Models/textures/mountainside_nor_gl_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: 9344f5cf93e7eb51
+  - ID: 5005265038986171482
+    Path: Models/textures/pine_roots_a_arm_2k.png
+    Type: texture
+    Size: 0
+    Hash: dfede706e97f1fb4
+  - ID: 2657321223387588741
+    Path: Models/textures/pine_roots_a_diff_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: 4a2d5d446f6a2108
+  - ID: 14526412005975155791
+    Path: Models/textures/pine_roots_a_nor_gl_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: 3976b44b83684272
+  - ID: 724769019850208222
+    Path: Models/textures/pine_roots_b_arm_2k.png
+    Type: texture
+    Size: 0
+    Hash: ac673f7b95e8257a
+  - ID: 13202738350864743412
+    Path: Models/textures/pine_roots_b_diff_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: 0761bc48f69af487
+  - ID: 3714550458199255045
+    Path: Models/textures/pine_roots_b_nor_gl_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: ee46ccce4a17a41c
+  - ID: 16888947623158094207
+    Path: Models/textures/rock_face_01_arm_2k.png
+    Type: texture
+    Size: 0
+    Hash: 153e70602cf32be5
+  - ID: 1025296591999393981
+    Path: Models/textures/rock_face_01_diff_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: 3af932d48ec02c1f
+  - ID: 433218432215031865
+    Path: Models/textures/rock_face_01_nor_gl_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: e00e0235f3c8d5d8
+  - ID: 6115115666011182309
+    Path: Models/textures/rock_moss_set_01_diff_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: 6119b9de3723731d
+  - ID: 3220835190916287345
+    Path: Models/textures/rock_moss_set_01_nor_gl_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: 9914a18a27ec5c36
+  - ID: 5649592924694211005
+    Path: Models/textures/rock_moss_set_01_rough_2k.png
+    Type: texture
+    Size: 0
+    Hash: 4a3d54fdbd3701ab
+  - ID: 17886981492339964696
+    Path: Models/textures/rock_moss_set_02_diff_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: 0b9fe1248938576e
+  - ID: 4931149605316908551
+    Path: Models/textures/rock_moss_set_02_nor_gl_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: 2bff5aafe4f1aaf2
+  - ID: 13664686690588961095
+    Path: Models/textures/rock_moss_set_02_rough_2k.png
+    Type: texture
+    Size: 0
+    Hash: 4457faf0473d616f
+  - ID: 4343188931104093689
+    Path: Models/textures/rock_pitted_mossy_arm_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: 169a2edd3d79b045
+  - ID: 1446162314434157734
+    Path: Models/textures/rock_pitted_mossy_diff_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: 207f290f65a2bbfc
+  - ID: 12826057160075910970
+    Path: Models/textures/rock_pitted_mossy_nor_gl_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: 5dcf4afef8636383
+  - ID: 3642724702254969607
+    Path: Models/textures/shrub_02_arm_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: b661678b5ee2d5f5
+  - ID: 6457435184724459485
+    Path: Models/textures/shrub_02_diff_2k_rgba.png
+    Type: texture
+    Size: 0
+    Hash: ed13f659a78ad2b1
+  - ID: 15448349336152048687
+    Path: Models/textures/shrub_02_nor_gl_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: a0e3b5fcf72ef04d
+  - ID: 15857561441508582766
+    Path: Models/textures/tree_stump_01_arm_2k.png
+    Type: texture
+    Size: 0
+    Hash: f407bd076c432d9c
+  - ID: 8469422517575174475
+    Path: Models/textures/tree_stump_01_diff_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: 81cd5b1dd79e10be
+  - ID: 12266402417287695477
+    Path: Models/textures/tree_stump_01_nor_gl_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: 3473fd7855e10fd4
+  - ID: 18091654494408062720
+    Path: Models/textures/tree_stump_02_arm_2k.png
+    Type: texture
+    Size: 0
+    Hash: b45bba3fbf73ddba
+  - ID: 2538251585134565550
+    Path: Models/textures/tree_stump_02_diff_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: 36d023c5e1a2a60f
+  - ID: 13695286164094000848
+    Path: Models/textures/tree_stump_02_nor_gl_2k.jpg
+    Type: texture
+    Size: 0
+    Hash: 2b50a8232703db70
+  - ID: 15029086215035230495
+    Path: README.md
+    Type: data
+    Size: 0
+    Hash: 7d9cad793eafd706
+  - ID: 13815284606554341600
+    Path: Scenes/ForestLake.unhuman
+    Type: scene
+    Size: 0
+    Hash: 6dc96d4c60b5a4ed

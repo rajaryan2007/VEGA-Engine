@@ -30,6 +30,9 @@ option(VG_PROFILE "Enable Tracy profiling" ON)
 # See tests/CMakeLists.txt; CI rollout in docs/architecture/ci-cd.md §"Test infrastructure".
 option(UHE_TESTS "Build UHE unit tests and register them with CTest" ON)
 option(UHE_FUZZ "Build the libFuzzer targets in tests/fuzz (Clang; see the fuzz preset)" OFF)
+# The optional MuJoCo physics backend for articulated robots: the uhe_mujoco
+# library and its test (UHE/CMakeLists.txt). Needs `python script/Setup.py --mujoco`.
+option(UHE_MUJOCO "Build the MuJoCo physics backend (uhe_mujoco) and its tests" OFF)
 
 # ---------------------------------------------------------------------------
 # Sanitizer support (GCC / Clang) - one flag to pick them all:
@@ -364,6 +367,12 @@ set(USE_SSE4_2 ON CACHE BOOL "" FORCE) # Fast SIMD physics
 set(USE_AVX2 OFF CACHE BOOL "" FORCE)  # Keep off for broader compatibility
 set(USE_AVX512 OFF CACHE BOOL "" FORCE)
 set(USE_STATIC_MSVC_RUNTIME_LIBRARY OFF CACHE BOOL "" FORCE) # Force Jolt to use /MD instead of /MT
+# Jolt otherwise compiles itself with /fp:fast on MSVC while the engine's
+# translation units, which inline Jolt's math headers, use /fp:precise. The two
+# disagreed enough to make constraints diverge (a hinged pendulum spun up
+# instead of swinging) on Windows only. Deterministic mode builds Jolt with
+# /fp:precise and without FMA, matching what the engine's code compiles with.
+set(CROSS_PLATFORM_DETERMINISTIC ON CACHE BOOL "" FORCE)
 add_subdirectory(UHE/vendor/jolt/Build)
 #Tracy Profiler
 set(TRACY_STATIC ON CACHE BOOL "" FORCE)
@@ -380,6 +389,7 @@ add_subdirectory(sandbox)
 add_subdirectory(UHE_EDITOR)
 add_subdirectory(UHEGAME)
 add_subdirectory(UHE_RUNTIME)
+add_subdirectory(UHE_SERVER)
 
 # Every app ships the assets the shaders live in, so each one needs the
 # artifacts to exist before its post-build asset copy runs.

@@ -65,9 +65,24 @@ public:
     /// Instantiates every `ScriptComponent` in \p scene and calls `OnCreate`.
     void OnSceneStart(Scene& scene);
 
+    /// Takes the frame's mouse motion and wheel travel into what the next
+    /// simulation step reads. Call once per frame, before its steps.
+    void BeginFrame();
+
     /// Calls `OnUpdate` on every live instance, and starts the ones that appeared
     /// since the last update. Call once per simulation step.
     void Update(Scene& scene, Timestep ts);
+
+    /**
+     * @brief Calls `OnFrame(self, dt)` on every started instance, once per
+     *        rendered frame, after the frame's steps and before it is drawn.
+     *
+     * For what follows the display rather than the simulation: mouse look, a
+     * held weapon, the HUD. \p ts is the frame's time, which a step does not
+     * divide evenly, so nothing a run's outcome depends on belongs here.
+     * Skipped and failing the same way as OnUIClick.
+     */
+    void Frame(Scene& scene, Timestep ts);
 
     /// Calls `OnClick(self)` on the script of a game UI button that was clicked
     /// (UI::Update). A script without the hook is skipped; a failing one is
@@ -78,6 +93,19 @@ public:
     /// SequencerComponent passed an event key (Scene::StepSequences). Skipped
     /// and failing the same way as OnUIClick.
     void OnSequenceEvent(Scene& scene, u32 entityId, const std::string& name);
+
+    /**
+     * @brief Calls the contact hooks for the 3D contacts of \p scene's last
+     *        physics step (Scene::GetContactEvents), on both entities' scripts.
+     *
+     * `OnCollisionEnter(self, other, contact)`, `OnCollisionExit(self, other)`,
+     * `OnTriggerEnter(self, other)` and `OnTriggerExit(self, other)`; `contact`
+     * holds the world `point`, the `normal` pointing away from `other`, and the
+     * impact `speed`. A call whose entity or `other` no longer exists, one a
+     * hook earlier in the tick destroyed included, is skipped. Skipped and
+     * failing the same way as OnUIClick.
+     */
+    void OnContactEvents(Scene& scene);
 
     /// Calls `OnDestroy` on every instance belonging to \p scene and forgets it.
     void OnSceneStop(Scene& scene);

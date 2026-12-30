@@ -33,6 +33,11 @@ public:
     {
         u32 Width = 0;
         u32 Height = 0;
+        /// The lit view is drawn at this share of Width x Height and the tonemap
+        /// scales it up to the output (ProjectWindowSettings::RenderScale). The
+        /// entity IDs come out at the drawn size, so a view that is picked from
+        /// (the editor's) keeps 1.
+        float RenderScale = 1.0f;
         /// Drawn by every pass. Held until the frame's passes have run: the UI
         /// between declaring and executing them can replace the active scene
         /// (Play, Stop, Open), and a raw pointer would outlive it.

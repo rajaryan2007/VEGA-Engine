@@ -3,6 +3,7 @@
 #include <fstream>
 #include "Components.h"
 #include "Entity.h"
+#include "UHE/Renderer/Renderer.h"
 #include "UHE/Renderer/Texture.h"
 #include "UHE/Utils/YamlUtils.h"
 
@@ -23,7 +24,11 @@ static void SerializeEntity(YAML::Emitter& out, Entity entity)
     if (entity.HasComponent<TagComponent>())
     {
         out << YAML::Key << "TagComponent" << YAML::BeginMap;
-        out << YAML::Key << "Tag" << YAML::Value << entity.GetComponent<TagComponent>().Tag;
+        const TagComponent& tag = entity.GetComponent<TagComponent>();
+        out << YAML::Key << "Tag" << YAML::Value << tag.Tag;
+        // Only when off: the scenes saved before the flag existed re-save unchanged.
+        if (!tag.Enabled)
+            out << YAML::Key << "Enabled" << YAML::Value << false;
         out << YAML::EndMap;
     }
 
@@ -152,6 +157,9 @@ static void SerializeEntity(YAML::Emitter& out, Entity entity)
         out << YAML::Key << "AllowedDOFs" << YAML::BeginSeq;
         for (int i = 0; i < 6; i++) out << rb3d.AllowedDOFs[i];
         out << YAML::EndSeq;
+        out << YAML::Key << "CenterOfMassOffset" << YAML::Value << rb3d.CenterOfMassOffset;
+        out << YAML::Key << "OverrideInertia" << YAML::Value << rb3d.OverrideInertia;
+        out << YAML::Key << "Inertia" << YAML::Value << rb3d.Inertia;
         out << YAML::EndMap;
     }
 
@@ -162,6 +170,7 @@ static void SerializeEntity(YAML::Emitter& out, Entity entity)
 
         out << YAML::Key << "BoxCollider3DComponent" << YAML::BeginMap;
         out << YAML::Key << "Offset" << YAML::Value << bc3d.Offset;
+        out << YAML::Key << "Rotation" << YAML::Value << bc3d.Rotation;
         out << YAML::Key << "HalfExtent" << YAML::Value << bc3d.HalfExtent;
         out << YAML::Key << "Friction" << YAML::Value << bc3d.Friction;
         out << YAML::Key << "Restitution" << YAML::Value << bc3d.Restitution;
@@ -175,6 +184,7 @@ static void SerializeEntity(YAML::Emitter& out, Entity entity)
 
         out << YAML::Key << "SphereCollider3DComponent" << YAML::BeginMap;
         out << YAML::Key << "Offset" << YAML::Value << sc3d.Offset;
+        out << YAML::Key << "Rotation" << YAML::Value << sc3d.Rotation;
         out << YAML::Key << "Radius" << YAML::Value << sc3d.Radius;
         out << YAML::Key << "Friction" << YAML::Value << sc3d.Friction;
         out << YAML::Key << "Restitution" << YAML::Value << sc3d.Restitution;
@@ -188,10 +198,35 @@ static void SerializeEntity(YAML::Emitter& out, Entity entity)
 
         out << YAML::Key << "CapsuleCollider3DComponent" << YAML::BeginMap;
         out << YAML::Key << "Offset" << YAML::Value << cc3d.Offset;
+        out << YAML::Key << "Rotation" << YAML::Value << cc3d.Rotation;
         out << YAML::Key << "Radius" << YAML::Value << cc3d.Radius;
         out << YAML::Key << "HalfHeight" << YAML::Value << cc3d.HalfHeight;
         out << YAML::Key << "Friction" << YAML::Value << cc3d.Friction;
         out << YAML::Key << "Restitution" << YAML::Value << cc3d.Restitution;
+        out << YAML::EndMap;
+    }
+
+    if (entity.HasComponent<CylinderCollider3DComponent>())
+    {
+        const auto& cylinder = entity.GetComponent<CylinderCollider3DComponent>();
+        out << YAML::Key << "CylinderCollider3DComponent" << YAML::BeginMap;
+        out << YAML::Key << "Offset" << YAML::Value << cylinder.Offset;
+        out << YAML::Key << "Rotation" << YAML::Value << cylinder.Rotation;
+        out << YAML::Key << "Radius" << YAML::Value << cylinder.Radius;
+        out << YAML::Key << "HalfHeight" << YAML::Value << cylinder.HalfHeight;
+        out << YAML::Key << "Friction" << YAML::Value << cylinder.Friction;
+        out << YAML::Key << "Restitution" << YAML::Value << cylinder.Restitution;
+        out << YAML::EndMap;
+    }
+
+    if (entity.HasComponent<MeshCollider3DComponent>())
+    {
+        const auto& meshCollider = entity.GetComponent<MeshCollider3DComponent>();
+        out << YAML::Key << "MeshCollider3DComponent" << YAML::BeginMap;
+        out << YAML::Key << "ModelPath" << YAML::Value << meshCollider.ModelPath;
+        out << YAML::Key << "Convex" << YAML::Value << meshCollider.Convex;
+        out << YAML::Key << "Friction" << YAML::Value << meshCollider.Friction;
+        out << YAML::Key << "Restitution" << YAML::Value << meshCollider.Restitution;
         out << YAML::EndMap;
     }
 
@@ -464,7 +499,7 @@ static void SerializeEntity(YAML::Emitter& out, Entity entity)
     if (entity.HasComponent<Joint3DComponent>())
     {
         const auto& joint = entity.GetComponent<Joint3DComponent>();
-        static constexpr const char* kTypes[] = {"Fixed", "Hinge", "Slider", "Ball"};
+        static constexpr const char* kTypes[] = {"Fixed", "Hinge", "Slider", "Ball", "Planar"};
         static constexpr const char* kMotors[] = {"Off", "Velocity", "Position"};
         out << YAML::Key << "Joint3DComponent" << YAML::BeginMap;
         out << YAML::Key << "Type" << YAML::Value << kTypes[static_cast<int>(joint.Type)];
@@ -658,6 +693,22 @@ template <typename T> static void ReadOptional(const YAML::Node& node, const cha
         return;
     if (const YAML::Node field = node[key])
         value = field.as<T>(value);
+}
+
+static bool IsPositive(float size)
+{
+    return std::isfinite(size) && size > 0.0f;
+}
+
+/// @brief ReadOptional for a size that must be positive: zero, negative or non-finite warns and keeps \p value.
+static void ReadPositive(const YAML::Node& node, const char* key, float& value, const std::string& entityName)
+{
+    float read = value;
+    ReadOptional(node, key, read);
+    if (IsPositive(read))
+        value = read;
+    else
+        UHE_CORE_WARN("Scene: '{0}' has {1} {2}, which must be positive; using {3}", entityName, key, read, value);
 }
 
 /// @brief Reads the "Environment" map into `settings`; any missing group or field keeps its default.
@@ -896,6 +947,8 @@ bool SceneSerializer::DeserializeUnchecked(const std::string& filepath)
             name = tagNode["Tag"].as<std::string>();
 
         Entity entity = m_Scene->CreateEntity(name);
+        if (tagNode && tagNode["Enabled"])
+            entity.GetComponent<TagComponent>().Enabled = tagNode["Enabled"].as<bool>();
         if (entityNode["Entity"])
         {
             u64 serializedID = entityNode["Entity"].as<u64>();
@@ -981,7 +1034,8 @@ bool SceneSerializer::DeserializeUnchecked(const std::string& filepath)
             if (spriteNode["TexturePath"])
             {
                 src.TexturePath = spriteNode["TexturePath"].as<std::string>();
-                if (!src.TexturePath.empty())
+                // The path is kept either way, so a headless load saves back the same scene.
+                if (!src.TexturePath.empty() && Renderer::HasDevice())
                 {
                     src.Texture = Texture2D::Create(src.TexturePath);
                 }
@@ -1024,7 +1078,7 @@ bool SceneSerializer::DeserializeUnchecked(const std::string& filepath)
             auto& animComp = entity.AddComponent<SpriteAnimationComponent>();
             animComp.SpriteSheetPath = animNode["SpriteSheetPath"].as<std::string>();
             auto& anim = animComp.Animation;
-            if (!animComp.SpriteSheetPath.empty())
+            if (!animComp.SpriteSheetPath.empty() && Renderer::HasDevice())
             {
                 anim.SpriteSheet = Texture2D::Create(animComp.SpriteSheetPath);
             }
@@ -1078,6 +1132,17 @@ bool SceneSerializer::DeserializeUnchecked(const std::string& filepath)
                 for (int i = 0; i < 6 && i < seq.size(); i++)
                     rb3d.AllowedDOFs[i] = seq[i].as<bool>();
             }
+            ReadOptional(rb3dNode, "CenterOfMassOffset", rb3d.CenterOfMassOffset);
+            ReadOptional(rb3dNode, "OverrideInertia", rb3d.OverrideInertia);
+            ReadOptional(rb3dNode, "Inertia", rb3d.Inertia);
+            if (!(IsPositive(rb3d.Inertia.x) && IsPositive(rb3d.Inertia.y) && IsPositive(rb3d.Inertia.z)))
+            {
+                UHE_CORE_WARN("Scene: '{0}' has an inertia of ({1}, {2}, {3}), which must be positive; the shape's "
+                              "inertia is used",
+                              entity.GetComponent<TagComponent>().Tag, rb3d.Inertia.x, rb3d.Inertia.y, rb3d.Inertia.z);
+                rb3d.OverrideInertia = false;
+                rb3d.Inertia = glm::vec3(1.0f);
+            }
         }
 
         // BoxCollider3D
@@ -1086,6 +1151,7 @@ bool SceneSerializer::DeserializeUnchecked(const std::string& filepath)
         {
             auto& bc3d = entity.AddComponent<BoxCollider3DComponent>();
             bc3d.Offset = bc3dNode["Offset"].as<glm::vec3>();
+            ReadOptional(bc3dNode, "Rotation", bc3d.Rotation);
             bc3d.HalfExtent = bc3dNode["HalfExtent"].as<glm::vec3>();
             bc3d.Friction = bc3dNode["Friction"].as<float>();
             bc3d.Restitution = bc3dNode["Restitution"].as<float>();
@@ -1097,6 +1163,7 @@ bool SceneSerializer::DeserializeUnchecked(const std::string& filepath)
         {
             auto& sc3d = entity.AddComponent<SphereCollider3DComponent>();
             sc3d.Offset = sc3dNode["Offset"].as<glm::vec3>();
+            ReadOptional(sc3dNode, "Rotation", sc3d.Rotation);
             sc3d.Radius = sc3dNode["Radius"].as<float>();
             sc3d.Friction = sc3dNode["Friction"].as<float>();
             sc3d.Restitution = sc3dNode["Restitution"].as<float>();
@@ -1108,10 +1175,32 @@ bool SceneSerializer::DeserializeUnchecked(const std::string& filepath)
         {
             auto& cc3d = entity.AddComponent<CapsuleCollider3DComponent>();
             cc3d.Offset = cc3dNode["Offset"].as<glm::vec3>();
+            ReadOptional(cc3dNode, "Rotation", cc3d.Rotation);
             cc3d.Radius = cc3dNode["Radius"].as<float>();
             cc3d.HalfHeight = cc3dNode["HalfHeight"].as<float>();
             cc3d.Friction = cc3dNode["Friction"].as<float>();
             cc3d.Restitution = cc3dNode["Restitution"].as<float>();
+        }
+
+        if (auto cylinderNode = entityNode["CylinderCollider3DComponent"])
+        {
+            auto& cylinder = entity.AddComponent<CylinderCollider3DComponent>();
+            const std::string& name = entity.GetComponent<TagComponent>().Tag;
+            ReadOptional(cylinderNode, "Offset", cylinder.Offset);
+            ReadOptional(cylinderNode, "Rotation", cylinder.Rotation);
+            ReadPositive(cylinderNode, "Radius", cylinder.Radius, name);
+            ReadPositive(cylinderNode, "HalfHeight", cylinder.HalfHeight, name);
+            ReadOptional(cylinderNode, "Friction", cylinder.Friction);
+            ReadOptional(cylinderNode, "Restitution", cylinder.Restitution);
+        }
+
+        if (auto meshColliderNode = entityNode["MeshCollider3DComponent"])
+        {
+            auto& meshCollider = entity.AddComponent<MeshCollider3DComponent>();
+            ReadOptional(meshColliderNode, "ModelPath", meshCollider.ModelPath);
+            ReadOptional(meshColliderNode, "Convex", meshCollider.Convex);
+            ReadOptional(meshColliderNode, "Friction", meshCollider.Friction);
+            ReadOptional(meshColliderNode, "Restitution", meshCollider.Restitution);
         }
 
         // Model3D
@@ -1122,7 +1211,11 @@ bool SceneSerializer::DeserializeUnchecked(const std::string& filepath)
             mc.ModelPath = modelNode["ModelPath"].as<std::string>();
             if (!mc.ModelPath.empty())
             {
-                mc.IsLoaded = mc.ModelData->loadModel(mc.ModelPath);
+                // Without a device the geometry, skeleton and animations still load (the
+                // simulation and the animators use them); only the GPU copies are skipped.
+                RD3d::ModelLoadOptions options;
+                options.upload = Renderer::HasDevice();
+                mc.IsLoaded = mc.ModelData->loadModel(mc.ModelPath, options);
             }
         }
 
@@ -1397,9 +1490,9 @@ bool SceneSerializer::DeserializeUnchecked(const std::string& filepath)
             std::string motor = "Off";
             ReadOptional(jointNode, "Type", type);
             ReadOptional(jointNode, "Motor", motor);
-            static constexpr const char* kTypes[] = {"Fixed", "Hinge", "Slider", "Ball"};
+            static constexpr const char* kTypes[] = {"Fixed", "Hinge", "Slider", "Ball", "Planar"};
             static constexpr const char* kMotors[] = {"Off", "Velocity", "Position"};
-            for (int i = 0; i < 4; ++i)
+            for (size_t i = 0; i < std::size(kTypes); ++i)
                 if (type == kTypes[i])
                     joint.Type = static_cast<Joint3DComponent::JointType>(i);
             for (int i = 0; i < 3; ++i)

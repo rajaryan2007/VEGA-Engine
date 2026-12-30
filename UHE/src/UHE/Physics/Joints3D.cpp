@@ -14,6 +14,7 @@
 #include <Jolt/Physics/Constraints/FixedConstraint.h>
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
 #include <Jolt/Physics/Constraints/PointConstraint.h>
+#include <Jolt/Physics/Constraints/SixDOFConstraint.h>
 #include <Jolt/Physics/Constraints/SliderConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include "UHE/Physics/PhysicsSystem3D.h"
@@ -202,6 +203,21 @@ void CreateJoints(Scene& scene)
                 constraint = bodies->CreateConstraint(&settings, other, self);
                 break;
             }
+            case Joint3DComponent::JointType::Planar:
+            {
+                // The frame's X is the plane's normal: Y and Z, which span the plane, stay free.
+                using Axis = JPH::SixDOFConstraintSettings::EAxis;
+                JPH::SixDOFConstraintSettings settings;
+                settings.mPosition1 = settings.mPosition2 = anchor;
+                settings.mAxisX1 = settings.mAxisX2 = axis;
+                settings.mAxisY1 = settings.mAxisY2 = normal;
+                for (const Axis fixed : {Axis::TranslationX, Axis::RotationX, Axis::RotationY, Axis::RotationZ})
+                    settings.MakeFixedAxis(fixed);
+                settings.mMaxFriction[Axis::TranslationY] = settings.mMaxFriction[Axis::TranslationZ] =
+                    std::max(joint.Friction, 0.0f);
+                constraint = bodies->CreateConstraint(&settings, other, self);
+                break;
+            }
         }
         if (constraint == nullptr)
             continue;
@@ -295,16 +311,20 @@ void UpdateSensors(Scene& scene, float dt)
         joint.RuntimeHasPosition = true;
     }
 
-    JPH::BodyInterface* bodies = scene.GetPhysicsSystem3D().GetBodyInterface();
-    if (bodies == nullptr)
+    JPH::PhysicsSystem* world = scene.GetPhysicsSystem3D().GetJoltPhysicsSystem();
+    if (world == nullptr)
         return;
+    // After the step, on the main thread: nothing else touches the bodies, so
+    // they are read without locks.
+    const JPH::BodyInterface& bodies = world->GetBodyInterfaceNoLock();
     auto rigid = registry.view<RigidBody3DComponent>();
     for (auto entity : rigid)
     {
         RigidBody3DComponent& rb = rigid.get<RigidBody3DComponent>(entity);
-        if (rb.RuntimeBodyID == kNoBody)
+        // A static body never moves: its acceleration stays the zero it starts at.
+        if (rb.RuntimeBodyID == kNoBody || rb.Type == RigidBody3DComponent::BodyType::Static)
             continue;
-        const glm::vec3 velocity = ToGlm(bodies->GetLinearVelocity(JPH::BodyID(rb.RuntimeBodyID)));
+        const glm::vec3 velocity = ToGlm(bodies.GetLinearVelocity(JPH::BodyID(rb.RuntimeBodyID)));
         rb.RuntimeLinearAcceleration =
             rb.RuntimeHasPreviousVelocity ? (velocity - rb.RuntimePreviousVelocity) / dt : glm::vec3(0.0f);
         rb.RuntimePreviousVelocity = velocity;
@@ -339,6 +359,197 @@ std::optional<RayHit> CastRay(Scene& scene, const glm::vec3& origin, const glm::
         result.Normal =
             ToGlm(lock.GetBody().GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, ray.GetPointOnRay(hit.mFraction)));
     return result;
+}
+
+std::optional<u32> ScanLidar(Scene& scene, u32 sensor, const LidarPattern& pattern, std::span<float> ranges)
+{
+    UHE_CORE_ASSERT(ranges.size() == static_cast<size_t>(pattern.Beams) * pattern.Channels,
+                    "ScanLidar needs Beams * Channels ranges");
+    JPH::PhysicsSystem* world = scene.GetPhysicsSystem3D().GetJoltPhysicsSystem();
+    const auto handle = static_cast<entt::entity>(sensor);
+    if (world == nullptr || !scene.GetRegistry().valid(handle))
+        return std::nullopt;
+
+    // Walked now rather than read from the render cache: the pose this tick.
+    // Normalized columns keep a scaled sensor's beams at their angles.
+    const glm::mat4 pose = scene.GetWorldSpaceTransformMatrix(Entity{handle, &scene});
+    const glm::mat3 basis(glm::normalize(glm::vec3(pose[0])), glm::normalize(glm::vec3(pose[1])),
+                          glm::normalize(glm::vec3(pose[2])));
+    const JPH::RVec3 origin(pose[3].x, pose[3].y, pose[3].z);
+    const JPH::IgnoreSingleBodyFilter filter(BodyOf(scene.GetRegistry(), handle));
+    const JPH::NarrowPhaseQuery& query = world->GetNarrowPhaseQuery();
+
+    const bool fullTurn = pattern.HorizontalFov >= glm::two_pi<float>() - 1e-4f;
+    const float azimuthStep =
+        fullTurn ? glm::two_pi<float>() / static_cast<float>(pattern.Beams)
+                 : (pattern.Beams > 1 ? pattern.HorizontalFov / static_cast<float>(pattern.Beams - 1) : 0.0f);
+    const float firstAzimuth = fullTurn ? -glm::pi<float>() : (pattern.Beams > 1 ? -pattern.HorizontalFov / 2 : 0.0f);
+    const float elevationStep =
+        pattern.Channels > 1 ? (pattern.MaxElevation - pattern.MinElevation) / static_cast<float>(pattern.Channels - 1)
+                             : 0.0f;
+    const float firstElevation =
+        pattern.Channels > 1 ? pattern.MinElevation : (pattern.MinElevation + pattern.MaxElevation) / 2;
+
+    u32 hits = 0;
+    for (u32 channel = 0; channel < pattern.Channels; ++channel)
+    {
+        const float elevation = firstElevation + elevationStep * static_cast<float>(channel);
+        const float flat = std::cos(elevation);
+        const float rise = std::sin(elevation);
+        for (u32 beam = 0; beam < pattern.Beams; ++beam)
+        {
+            const float azimuth = firstAzimuth + azimuthStep * static_cast<float>(beam);
+            const glm::vec3 local(-std::sin(azimuth) * flat, rise, -std::cos(azimuth) * flat);
+            const JPH::RRayCast ray(origin, ToJolt(basis * local * pattern.MaxRange));
+            JPH::RayCastResult hit;
+            float& range = ranges[(static_cast<size_t>(channel) * pattern.Beams) + beam];
+            if (query.CastRay(ray, hit, {}, {}, filter))
+            {
+                range = hit.mFraction * pattern.MaxRange;
+                ++hits;
+            }
+            else
+            {
+                range = pattern.MaxRange;
+            }
+        }
+    }
+    return hits;
+}
+
+std::optional<BodyState> GetBodyState(Scene& scene, u32 entity)
+{
+    const JPH::BodyID body = BodyOf(scene.GetRegistry(), static_cast<entt::entity>(entity));
+    JPH::BodyInterface* bodies = scene.GetPhysicsSystem3D().GetBodyInterface();
+    if (body.IsInvalid() || bodies == nullptr)
+        return std::nullopt;
+    JPH::RVec3 position;
+    JPH::Quat rotation;
+    bodies->GetPositionAndRotation(body, position, rotation);
+    BodyState state;
+    state.Position = {position.GetX(), position.GetY(), position.GetZ()};
+    state.Rotation = glm::quat(rotation.GetW(), rotation.GetX(), rotation.GetY(), rotation.GetZ());
+    state.LinearVelocity = ToGlm(bodies->GetLinearVelocity(body));
+    state.AngularVelocity = ToGlm(bodies->GetAngularVelocity(body));
+    return state;
+}
+
+bool AddForce(Scene& scene, u32 entity, const glm::vec3& force)
+{
+    const JPH::BodyID body = BodyOf(scene.GetRegistry(), static_cast<entt::entity>(entity));
+    JPH::BodyInterface* bodies = scene.GetPhysicsSystem3D().GetBodyInterface();
+    if (body.IsInvalid() || bodies == nullptr)
+        return false;
+    // A sleeping body drops forces; Jolt clears them after every step either way.
+    bodies->ActivateBody(body);
+    bodies->AddForce(body, ToJolt(force));
+    return true;
+}
+
+bool AddTorque(Scene& scene, u32 entity, const glm::vec3& torque)
+{
+    const JPH::BodyID body = BodyOf(scene.GetRegistry(), static_cast<entt::entity>(entity));
+    JPH::BodyInterface* bodies = scene.GetPhysicsSystem3D().GetBodyInterface();
+    if (body.IsInvalid() || bodies == nullptr)
+        return false;
+    bodies->ActivateBody(body);
+    bodies->AddTorque(body, ToJolt(torque));
+    return true;
+}
+
+bool SetLinearVelocity(Scene& scene, u32 entity, const glm::vec3& velocity)
+{
+    const JPH::BodyID body = BodyOf(scene.GetRegistry(), static_cast<entt::entity>(entity));
+    JPH::BodyInterface* bodies = scene.GetPhysicsSystem3D().GetBodyInterface();
+    if (body.IsInvalid() || bodies == nullptr)
+        return false;
+    // A body that is asleep ignores a velocity change.
+    bodies->ActivateBody(body);
+    bodies->SetLinearVelocity(body, ToJolt(velocity));
+    return true;
+}
+
+bool SetAngularVelocity(Scene& scene, u32 entity, const glm::vec3& velocity)
+{
+    const JPH::BodyID body = BodyOf(scene.GetRegistry(), static_cast<entt::entity>(entity));
+    JPH::BodyInterface* bodies = scene.GetPhysicsSystem3D().GetBodyInterface();
+    if (body.IsInvalid() || bodies == nullptr)
+        return false;
+    bodies->ActivateBody(body);
+    bodies->SetAngularVelocity(body, ToJolt(velocity));
+    return true;
+}
+
+bool SetBodyPose(Scene& scene, u32 entity, const glm::vec3& position, const glm::quat& rotation)
+{
+    entt::registry& registry = scene.GetRegistry();
+    const auto handle = static_cast<entt::entity>(entity);
+    const JPH::BodyID body = BodyOf(registry, handle);
+    JPH::BodyInterface* bodies = scene.GetPhysicsSystem3D().GetBodyInterface();
+    if (body.IsInvalid() || bodies == nullptr)
+        return false;
+    const glm::quat unit = glm::normalize(rotation);
+    bodies->SetPositionAndRotation(body, JPH::RVec3(position.x, position.y, position.z),
+                                   JPH::Quat(unit.x, unit.y, unit.z, unit.w), JPH::EActivation::Activate);
+    scene.SetLocalPoseFromWorld(Entity{handle, &scene}, position, unit);
+    return true;
+}
+
+bool SetBodyMass(Scene& scene, u32 entity, float mass)
+{
+    entt::registry& registry = scene.GetRegistry();
+    const auto handle = static_cast<entt::entity>(entity);
+    const JPH::BodyID body = BodyOf(registry, handle);
+    JPH::PhysicsSystem* world = scene.GetPhysicsSystem3D().GetJoltPhysicsSystem();
+    if (body.IsInvalid() || world == nullptr || !(mass > 0.0f) || !std::isfinite(mass))
+        return false;
+    JPH::BodyLockWrite lock(world->GetBodyLockInterface(), body);
+    if (!lock.Succeeded() || !lock.GetBody().IsDynamic())
+        return false;
+    lock.GetBody().GetMotionProperties()->ScaleToMass(mass);
+    registry.get<RigidBody3DComponent>(handle).Mass = mass;
+    return true;
+}
+
+bool SetBodyFriction(Scene& scene, u32 entity, float friction)
+{
+    const JPH::BodyID body = BodyOf(scene.GetRegistry(), static_cast<entt::entity>(entity));
+    JPH::BodyInterface* bodies = scene.GetPhysicsSystem3D().GetBodyInterface();
+    if (body.IsInvalid() || bodies == nullptr || !(friction >= 0.0f))
+        return false;
+    bodies->SetFriction(body, friction);
+    return true;
+}
+
+bool SetBodyRestitution(Scene& scene, u32 entity, float restitution)
+{
+    const JPH::BodyID body = BodyOf(scene.GetRegistry(), static_cast<entt::entity>(entity));
+    JPH::BodyInterface* bodies = scene.GetPhysicsSystem3D().GetBodyInterface();
+    if (body.IsInvalid() || bodies == nullptr || !(restitution >= 0.0f && restitution <= 1.0f))
+        return false;
+    bodies->SetRestitution(body, restitution);
+    return true;
+}
+
+void SetGravity(Scene& scene, const glm::vec3& gravity)
+{
+    // ReadImu subtracts the settings' gravity: both change together.
+    scene.GetPhysicsSettings().Gravity = gravity;
+    scene.GetPhysicsSystem3D().SetGravity(gravity);
+}
+
+std::optional<ImuReading> ReadImu(Scene& scene, u32 entity)
+{
+    const std::optional<BodyState> state = GetBodyState(scene, entity);
+    if (!state)
+        return std::nullopt;
+    // The acceleration is the one UpdateSensors measured over the last tick.
+    const auto& rb = scene.GetRegistry().get<RigidBody3DComponent>(static_cast<entt::entity>(entity));
+    const glm::quat toBody = glm::inverse(state->Rotation);
+    ImuReading reading;
+    reading.SpecificForce = toBody * (rb.RuntimeLinearAcceleration - scene.GetPhysicsSettings().Gravity);
+    reading.AngularVelocity = toBody * state->AngularVelocity;
+    return reading;
 }
 
 } // namespace UHE::Physics

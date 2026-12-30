@@ -55,6 +55,12 @@ here. Follow them; if a rule is wrong, change it here first.
   destroying a texture or buffer a submission still reads is invalid. Teardown
   waits at frame end, or `WaitIdle()` for a one-off — including the pipeline
   rebuild a shader hot reload triggers.
+- **Loading or stepping a scene must work with no device.** `UHE_SERVER`
+  (`UHE/src/UHE/Sim/SimSession`) never opens one, and
+  `Renderer::HasDevice()` is false there: models load with `upload = false`,
+  terrains build their collider heights and no mesh, and sprite textures
+  and fonts are not created. GPU work a scene does while it loads or ticks
+  checks it first; `tests/scripting` plays a project with it off.
 
 - **The RHI core does nothing implicitly** (`UHE/RHI/RHICore.h`). `Barrier`
   is the only state change, `BeginRendering` expects attachments already in
@@ -159,12 +165,23 @@ here. Follow them; if a rule is wrong, change it here first.
 - **Asset IDs come from `<project>/AssetRegistry.yaml`.** An export refreshes
   it and ships `Assets/AssetManifest.yaml`; commit the registry, or IDs differ
   per machine. A moved file keeps its ID through its content hash.
+- **Never name two folders apart by case alone.** An exported game keeps the
+  engine's assets in `engine/` (`GameExporter::kEngineFolderName`) next to the
+  project's `Assets/`; it once used `assets/`, which on Windows and macOS is the
+  same folder, so the two merged and a same-named file overwrote the other.
+  Engine asset paths come from `FileSystem::GetEngineAssetPath()`, never
+  `GetRootPath() / "assets"`.
 - **Cooking never touches the GPU.** It loads with `upload = false` and
   `keepTextureSources = true`; `uhe_export` links stubs that abort on any
   texture or buffer creation, so a change that makes cooking upload fails there.
 
 ## Physics for robots
 
+- **Jolt is built `CROSS_PLATFORM_DETERMINISTIC`.** Without it Jolt compiles
+  itself with `/fp:fast` on MSVC while the engine's code, which inlines Jolt's
+  math headers, does not; every constraint diverged on Windows only (pendulums
+  spun up, motors and encoders read nonsense) and Linux CI saw nothing. Do not
+  turn it off for speed without running the unit tests on Windows.
 - **Joints are built from the poses at Play start.** `Physics::CreateJoints`
   runs after the bodies exist; `Joint3DComponent::Anchor`/`Axis` are in the
   entity's space and encoders read from that starting pose. A joint is torn
@@ -175,6 +192,38 @@ here. Follow them; if a rule is wrong, change it here first.
   walks the transform tree now (`GetWorldSpaceTransformMatrix`) because the
   render cache is a frame behind. That keeps a run reproducible tick for tick,
   which `tests/scene` checks bit-for-bit.
+- **Contacts reach the game after the step, sorted.** Jolt calls the
+  `ContactListener` from its worker threads, in an order that changes from
+  run to run; `PhysicsSystem3D` only buffers there and builds
+  `GetContactEvents` once `Update` returns, in body-id order. Nothing touches
+  the scene or a script from a callback. Jolt also ends a body's contacts
+  when it falls asleep: a pair whose bodies both rest stays touching, or every
+  box that settles would leave the floor.
+- **A mesh collider is built from the model's CPU geometry.**
+  `MeshCollider3DComponent` reads `Model::GetGeometry()` vertices and indices
+  at Play start, so they stay on the CPU after upload as they do with
+  `upload = false`; freeing them once uploaded would leave every mesh
+  collider in the editor without a body. Jolt cannot simulate triangles on a
+  dynamic body: one gets the convex hull instead.
+- **MuJoCo is optional and stays out of libUHE.** `uhe_mujoco`
+  (`UHE/src/UHE/Physics/MuJoCo`, built with `-DUHE_MUJOCO=ON` after
+  `script/Setup.py --mujoco`) is its own library, like the texture cook's
+  encoder: the engine glob excludes that folder, and MuJoCo's headers stay
+  private to it because its include folder ships its own `imgui.h`. It
+  converts at the boundary, MuJoCo's Z-up `(x, y, z)` to the engine's
+  `(x, z, -y)`; never hand MuJoCo-space values to engine code. The URDF
+  importer converts with the same functions (`Physics/ZUp.h`), so a robot
+  faces the same way in both backends: change the convention there or nowhere.
+- **The training API is plain C, and `python/` is its only binding.**
+  `UHE/src/UHE/Sim/SimApi.h` is what a trainer links or loads: no C++ type
+  and no exception crosses it (`Guard` turns them into `uhe_last_error`),
+  entities are UUIDs so they survive a reset, and Lua and the C API share
+  one implementation of every body call (`Physics::AddForce`, `ReadImu`,
+  ...). A changed signature bumps `UHE_SIM_API_VERSION` and is changed in
+  `python/uhe/_native.py` in the same commit, since ctypes cannot see a
+  mismatch. Python cannot load a sanitizer build of libUHE, nor one with
+  initial-exec TLS: Tracy is compiled in only with `UHE_PROFILE` for that
+  reason.
 
 ## Scripting is a consumer of the engine
 
@@ -201,6 +250,13 @@ here. Follow them; if a rule is wrong, change it here first.
 - **A script error must not be a build or startup failure.** `tests/scripting`
   covers the lifecycle, the API, errors and hot reload with no GPU, because all of
   it is logic.
+- **A run is a function of its scene and its seed.** Each script's
+  `math.random` is its own stream from `Scene::GetSeed()` and the entity UUID,
+  and the vendored Lua's string hash seed is fixed so `pairs()` order repeats
+  across processes; never seed anything from the clock or an address.
+  `SimSession` plays a `Scene::Copy` of the loaded scene and `Reset` plays
+  another, so a field `Scene::Copy` leaves out is lost to the server and to
+  every reset, not only to editor Play.
 
 ## Validation is a gate, not a log
 
@@ -245,7 +301,18 @@ here. Follow them; if a rule is wrong, change it here first.
 - **No identifier is called `near` or `far`.** `windows.h` defines both as
   macros: a variable with either name compiled everywhere and broke the
   Windows build, twice. `nearPlane`, `farPlane`, `closeTo`. The same goes for
-  `MemoryBarrier` (hence `RHI::MemoryDependency`), `CreateWindow` and `min`/`max`.
+  `MemoryBarrier` (hence `RHI::MemoryDependency`), `CreateWindow` and `min`/`max`,
+  and `small`, which `rpcndr.h` defines as `char`: a test variable called
+  `small` failed only on MSVC. Engine headers that include `uhepch.h` (`Log.h`
+  through its sink, `Components.h`) bring `<Windows.h>` into every test, which
+  is why `uhepch.h` defines `NOMINMAX` first: without it the macros broke
+  basisu's `std::max` as soon as an include reorder put `<Windows.h>` ahead of
+  spdlog's lean one.
+- **Socket headers stay in `Net/Socket.cpp`, which skips the precompiled
+  header.** `uhepch.h` includes `<Windows.h>`, which pulls in the old
+  `winsock.h`; a `<winsock2.h>` after it redefines everything in it. Network
+  code above that file uses `TcpSocket` and never waits on a peer: everything in
+  `UHE/Net` is driven by `Poll()` from the caller's loop, with no thread.
 - **Editor code reads ImGui internals through `ImGui::GetCurrentContext()`.**
   The inline helpers in `imgui_internal.h` (`GetCurrentWindow`, `GetActiveID`,
   ...) read the global `GImGui`, which the engine DLL does not export on
@@ -258,8 +325,16 @@ here. Follow them; if a rule is wrong, change it here first.
   continuation: the job that finished the group is still inside it until then.
   The deque is Chase–Lev with seq_cst operations instead of fences, because
   TSan (which CI runs on `tests/jobsystem`) does not model fences.
+- **What a crash report reads is prepared before the crash.** The Linux
+  handler runs inside a signal handler: it may only `open`, `write` and
+  `backtrace` into fixed buffers, so the system section and the log ring
+  (`Log::ForEachRecentLine`) are plain arrays filled ahead of time. Never
+  format, allocate or lock in `CrashHandler.cpp`'s handlers; a crash inside
+  `malloc` would deadlock there instead of reporting. `tests/crash` runs a
+  probe that crashes for real and reads the report.
 - **Behaviour lives in `UHE/src/UHE`; apps compose layers.** `sandbox`,
-  `UHEGAME` and `UHE_EDITOR` are composition roots, not engines.
+  `UHEGAME`, `UHE_EDITOR`, `UHE_RUNTIME` and `UHE_SERVER` are composition
+  roots, not engines.
 - **The engine and the editor share one scene format**: `.unhuman` YAML, with
   `MeshRendererComponent`/`MeshPath` for meshes. Asset paths resolve through the
   asset registry after `mount_project_roots`.

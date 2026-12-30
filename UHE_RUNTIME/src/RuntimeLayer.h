@@ -47,4 +47,5 @@ private:
     bool m_MouseWasDown = false; ///< the left button last frame, for the UI's press and release
     uint32_t m_Width = 0;
     uint32_t m_Height = 0;
+    float m_RenderScale = 1.0f; ///< ProjectWindowSettings::RenderScale
 };

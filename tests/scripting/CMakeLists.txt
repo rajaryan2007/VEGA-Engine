@@ -11,10 +11,10 @@ set(SCENE_SRC_DIR ${CMAKE_SOURCE_DIR}/UHE/src/UHE)
 
 add_executable(scripting_test
     main.cpp
-    stubs.cpp
-    # The scene harness's renderer/font/texture stubs: ScriptEngine only needs
-    # the scene, and the scene needs a renderer that is not there.
+    # The scene harness's renderer/font/texture/model stubs: ScriptEngine only
+    # needs the scene, and the scene needs a renderer that is not there.
     ${CMAKE_SOURCE_DIR}/tests/scene/stubs.cpp
+    model_stub.cpp
     # Reuses the rendergraph log stub (UHE::Log statics without ImGui).
     ${CMAKE_SOURCE_DIR}/tests/rendergraph/log_stub.cpp
     # Real units under test
@@ -35,12 +35,17 @@ add_executable(scripting_test
     ${SCENE_SRC_DIR}/Debug/TracySetup.cpp
     ${SCENE_SRC_DIR}/Animation/Animation2D/SpriteAnimation.cpp
     ${SCENE_SRC_DIR}/Debug/Profiler.cpp
-    # The scene step drives animation graphs; both are pure logic (the
-    # Animator they act on is stubbed in tests/scene/stubs.cpp).
+    ${SCENE_SRC_DIR}/Renderer3D/Animator.cpp
     ${SCENE_SRC_DIR}/Animation/AnimationGraph.cpp
     ${SCENE_SRC_DIR}/Animation/Sequence.cpp
     ${SCENE_SRC_DIR}/Renderer3D/AnimationStateMachine.cpp
+    # The headless session the server and trainers drive; it mounts projects.
+    ${SCENE_SRC_DIR}/Sim/SimSession.cpp
+    ${SCENE_SRC_DIR}/AssetsManager/Project.cpp
 )
+
+# Animator uses GLM's experimental matrix decomposition without the engine PCH.
+set_source_files_properties(${SCENE_SRC_DIR}/Renderer3D/Animator.cpp PROPERTIES COMPILE_DEFINITIONS GLM_ENABLE_EXPERIMENTAL)
 
 find_package(Vulkan REQUIRED)
 target_include_directories(scripting_test PRIVATE

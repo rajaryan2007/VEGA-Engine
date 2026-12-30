@@ -36,6 +36,8 @@ struct RigidBody3DComponent;
 struct BoxCollider3DComponent;
 struct SphereCollider3DComponent;
 struct CapsuleCollider3DComponent;
+struct CylinderCollider3DComponent;
+struct MeshCollider3DComponent;
 struct TerrainComponent;
 struct SequencerComponent;
 struct Joint3DComponent;
@@ -75,6 +77,31 @@ public:
     Entity CreateChildEntity(Entity parent, const std::string& name = std::string());
 
     void DestroyEntity(Entity entity);
+
+    /**
+     * @brief Copies \p source and everything under it, every component, into a
+     *        new root entity at a world pose, with \p source's world scale.
+     *
+     * The copies take new ids (seed-derived while running) and references
+     * inside the tree (model nodes, joints, sequence tracks) name the copies.
+     * In Play the copies' 3D bodies are built at once; their joints and 2D
+     * bodies are not (those are made when Play starts), and their scripts
+     * start on the next script update unless the caller starts them.
+     */
+    Entity DuplicateEntity(Entity source, const glm::vec3& position, const glm::quat& rotation);
+
+    /**
+     * @brief Shows or hides \p entity and everything under it (TagComponent::Enabled).
+     *
+     * Hidden entities are not drawn or lit and their scripts do not run. In Play
+     * a hidden entity's 3D body is destroyed, with its joints, and built again
+     * where the entity is when it is shown; a 2D body is disabled.
+     */
+    void SetEntityEnabled(Entity entity, bool enabled);
+    /// @brief Whether \p entity and all its parents are enabled.
+    [[nodiscard]] bool IsEntityActive(Entity entity);
+    /// @brief The entities the last world-transform build found hidden; the renderer skips them.
+    [[nodiscard]] const std::unordered_set<entt::entity>& GetHiddenEntities() const { return m_HiddenEntities; }
 
     /**
      * @brief Sets every unmuted track's target to its value at \p time.
@@ -136,6 +163,15 @@ public:
     // Local transform of 'entity' that yields 'worldTransform' under its
     // current parent chain.
     void SetLocalTransformFromWorld(Entity entity, const glm::mat4& worldTransform);
+    /// The world position and rotation the parent chain gives \p entity, scale left out.
+    std::pair<glm::vec3, glm::quat> GetWorldPose(Entity entity);
+    /// The scale \p entity is drawn at: its own times its parents'.
+    glm::vec3 GetWorldScale(Entity entity);
+    /// Writes the local translation and rotation that put \p entity at a world
+    /// pose under its parents, keeping its scale, and its Euler angles when
+    /// they already give that rotation. A rigid body's pose reaches its entity
+    /// through this.
+    void SetLocalPoseFromWorld(Entity entity, const glm::vec3& position, const glm::quat& rotation);
 
     void OnViewportResize(u32 width, u32 height);
 
@@ -165,8 +201,26 @@ public:
     /// server can call it directly to step a scene deterministically.
     /// Requires OnRuntimeStart().
     void StepSimulation();
+    /**
+     * @brief Runs exactly \p ticks fixed ticks as one frame, then the per-frame
+     *        systems (animators, sequences, audio) by the time those ticks span.
+     *
+     * What OnUpdateRuntimeSimulation does for a frame of that length, with no
+     * wall clock in between: a headless server or a trainer steps with this so
+     * a tick is never lost to rounding a frame time. Requires OnRuntimeStart().
+     */
+    void AdvanceTicks(u32 ticks);
     [[nodiscard]] SimulationClock& GetSimulationClock() { return m_SimulationClock; }
     [[nodiscard]] const SimulationClock& GetSimulationClock() const { return m_SimulationClock; }
+
+    /**
+     * @brief The seed every random stream of a run derives from (each script's `math.random`).
+     *
+     * Runtime state, not saved with the scene, read when scripts start: set it
+     * before OnRuntimeStart. It is 0 unless set, so editor Play repeats too.
+     */
+    void SetSeed(u64 seed) { m_Seed = seed; }
+    [[nodiscard]] u64 GetSeed() const { return m_Seed; }
 
     void OnRuntimeStart();
     void OnRuntimeStop();
@@ -222,6 +276,19 @@ public:
     /// The scene's physics system. Scripts drive rigid bodies through it
     /// (velocity and force), so it is reachable rather than private.
     [[nodiscard]] Physics::PhysicsSystem3D& GetPhysicsSystem3D() { return m_PhysicsSystem3D; }
+    /**
+     * @brief The 3D contacts the last StepSimulation began and ended, in a
+     *        deterministic order (Physics::PhysicsSystem3D::GetContactEvents).
+     *
+     * Replaced by the next tick, so a native consumer that wants every event
+     * reads after each StepSimulation. Scripts get them as hooks
+     * (ScriptEngine::OnContactEvents). An Exit may name an entity destroyed
+     * since: check before using it.
+     */
+    [[nodiscard]] std::span<const Physics::ContactEvent> GetContactEvents() const
+    {
+        return m_PhysicsSystem3D.GetContactEvents();
+    }
 
     /// @brief What the editor viewport draws besides the scene itself (Blender's "overlays").
     struct EditorOverlays
@@ -257,6 +324,11 @@ private:
     void UpdateTerrains();
     /// Adds a static Jolt heightfield body for every terrain with a collider (OnRuntimeStart).
     void CreateTerrainBodies();
+    /// Builds and adds the Jolt body of \p entity's RigidBody3DComponent at its world pose.
+    void CreateRigidBody3D(entt::entity entity);
+    /// Copies every component but the id and the hierarchy from \p srcEntity
+    /// onto \p newEntity, which CreateEntity made (Copy, DuplicateEntity).
+    static void CopyComponents(const entt::registry& srcRegistry, entt::entity srcEntity, Entity newEntity);
     // Attach 'child' under 'parent' WITHOUT preserving its world transform:
     // the local transform is kept as-is (new entities appear at the parent's
     // origin). ReparentEntity is the world-preserving variant.
@@ -275,6 +347,11 @@ private:
     // Issue #17: cached world-space transforms for every entity, built once
     // per frame from the RelationshipComponent tree.
     void UpdateWorldTransformCache();
+
+    /// @brief What a runtime frame does before its ticks: deferred edits, terrains, script hot reload.
+    void BeginRuntimeFrame();
+    /// @brief What it does after them: animators, sequences and audio, by \p elapsed.
+    void EndRuntimeFrame(Timestep elapsed);
 
     // Advances every AnimatorComponent, including the animation graph. Shared
     // by the editor and runtime update paths so both see identical behaviour.
@@ -308,11 +385,16 @@ private:
     // UUID-keyed view of the same cache; used by the editor UI (stable across
     // entity destruction during iteration).
     std::unordered_map<u64, glm::mat4> m_WorldTransformByUUID;
+    // Disabled entities and their descendants, found by the same walk.
+    std::unordered_set<entt::entity> m_HiddenEntities;
 
     // UUID index maintenance (friends SceneSerializer/Entity also rely on it
     // via Copy/Deserialize restoring IDs).
     void IndexEntity(Entity entity, u64 uuid);
     void UnindexEntity(u64 uuid);
+    /// The id CreateEntity gives a new entity: random in the editor, derived
+    /// from the seed while running, so a run that spawns repeats in every process.
+    UUID NextEntityUUID();
 
     // Issue #17 hardening: UUID -> entity index so hierarchy lookups are O(1)
     // instead of a full IDComponent scan per call (the old scan ran inside
@@ -325,9 +407,26 @@ private:
 
     // Issue #49: simulated time, decoupled from the render delta.
     SimulationClock m_SimulationClock;
-    // Local transforms of physics-driven entities as they were before the most
-    // recent tick; rendering blends from these to the current ones.
-    std::unordered_map<entt::entity, TransformComponent> m_PreviousTickPose;
+    u64 m_Seed = 0;
+    // Between OnRuntimeStart and OnRuntimeStop; new entities then take
+    // NextEntityUUID's derived ids, the count of which restarts with every run.
+    bool m_Running = false;
+    u64 m_RuntimeUUIDCount = 0;
+    // Local transforms of the entities the simulation moves (2D and 3D bodies
+    // that are not static) as they were before the most recent tick; rendering
+    // blends from these to the current ones. Refilled every tick into the same
+    // storage, so a tick allocates nothing for it.
+    std::vector<std::pair<entt::entity, TransformComponent>> m_PreviousTickPose;
+    // The bodies with a parent that moved this tick, written back after the
+    // others in depth order; kept to reuse its storage.
+    struct ParentedBodyPose
+    {
+        entt::entity Entity;
+        glm::vec3 Position;
+        glm::quat Rotation;
+        u32 Depth;
+    };
+    std::vector<ParentedBodyPose> m_ParentedBodyPoses;
     // False after a manual StepSimulation(): the user asked to see exactly
     // that tick, not a blend toward it.
     bool m_InterpolateRender = false;
@@ -374,6 +473,11 @@ template <> UHE_API void Scene::OnComponentAdded<RigidBody3DComponent>(Entity en
 template <> UHE_API void Scene::OnComponentAdded<BoxCollider3DComponent>(Entity entity, BoxCollider3DComponent& components);
 template <> UHE_API void Scene::OnComponentAdded<SphereCollider3DComponent>(Entity entity, SphereCollider3DComponent& components);
 template <> UHE_API void Scene::OnComponentAdded<CapsuleCollider3DComponent>(Entity entity, CapsuleCollider3DComponent& components);
+template <>
+UHE_API void Scene::OnComponentAdded<CylinderCollider3DComponent>(Entity entity,
+                                                                  CylinderCollider3DComponent& components);
+template <>
+UHE_API void Scene::OnComponentAdded<MeshCollider3DComponent>(Entity entity, MeshCollider3DComponent& components);
 template <> UHE_API void Scene::OnComponentAdded<TerrainComponent>(Entity entity, TerrainComponent& components);
 template <> UHE_API void Scene::OnComponentAdded<SequencerComponent>(Entity entity, SequencerComponent& components);
 template <> UHE_API void Scene::OnComponentAdded<Joint3DComponent>(Entity entity, Joint3DComponent& components);

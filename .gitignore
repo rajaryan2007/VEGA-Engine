@@ -452,5 +452,8 @@ editor_debug.ini
 projects/ForestLake/.polyhaven/
 projects/ForestLake/.build/
 
+# Lockdown: Poly Haven surface textures for the Blender build (projects/Lockdown/Assets/README.md)
+projects/Lockdown/.polyhaven/
+
 # Texture cook cache (tools/texcook): per project, rebuilt on demand
 .uhecache/

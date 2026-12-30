@@ -8,10 +8,10 @@
 #include "UHE/Core/input.h"
 #include "UHE/Renderer/EditorCamera.h"
 #include "UHE/Renderer/Font.h"
+#include "UHE/Renderer/Renderer.h"
 #include "UHE/Renderer/Renderer2D.h"
 #include "UHE/Renderer/Texture.h"
 #include "UHE/Renderer2D/SubTexture2D.h"
-#include "UHE/Renderer3D/Animator.h"
 #include "UHE/Renderer3D/LightSystem.h"
 #include "UHE/Renderer3D/LoadModel.h"
 #include "UHE/Renderer3D/Renderer3D.h"
@@ -20,7 +20,31 @@
 namespace UHE
 {
 // Input is read through GLFW, which needs a window this harness does not have.
-// The scripting bindings check for a context first, so these only have to link.
+// The scripting bindings ask HasWindow first, so the rest only has to link.
+bool Input::HasWindow()
+{
+    return false;
+}
+std::pair<float, float> Input::GetMouseDelta()
+{
+    return {0.0f, 0.0f};
+}
+float Input::GetMouseWheelDelta()
+{
+    return 0.0f;
+}
+void Input::SetCursorLocked(bool) {}
+bool Input::IsCursorLocked()
+{
+    return false;
+}
+void Input::SetGameFocus(bool) {}
+bool Input::HasGameFocus()
+{
+    return false;
+}
+void Input::BeginFrame() {}
+void Input::AddMouseWheel(float) {}
 bool Input::IsKeyPressed(int)
 {
     return false;
@@ -32,6 +56,14 @@ bool Input::IsMouseButtonPressed(int)
 std::pair<float, float> Input::GetMousePosition()
 {
     return {0.0f, 0.0f};
+}
+
+// The harness draws nothing but answers as if a device were open, so scene
+// code takes the editor's paths; a test of the headless paths turns it off.
+bool g_StubHasDevice = true;
+bool Renderer::HasDevice()
+{
+    return g_StubHasDevice;
 }
 
 // ---- Renderer2D (all submission paths; nothing is drawn headless) ----
@@ -82,12 +114,6 @@ bool Renderer3D::IsLightingEnabled() { return false; }
 void Renderer3D::SetLightingEnabled(bool) {}
 void Renderer3D::RestartMaterialRegion() {}
 
-// ---- Texture2D: pure factory in the real engine; the harness never creates
-// GPU textures, so every factory returns null (callers null-check already). ----
-Ref<Texture2D> Texture2D::Create(const std::string&, const RHI::SamplerDesc&) { return nullptr; }
-Ref<Texture2D> Texture2D::Create(u32, u32, const RHI::SamplerDesc&) { return nullptr; }
-Ref<Texture2D> Texture2D::CreateFromMemory(const void*, size_t, const RHI::SamplerDesc&) { return nullptr; }
-
 // ---- Font2D: header declares an opaque Impl held via unique_ptr, so the
 // destructor needs a complete definition of Impl in exactly one TU. ----
 struct Font2D::Impl
@@ -113,40 +139,11 @@ Ref<SubTexture2D> SubTexture2D::CreateFromPixels(const Ref<Texture2D>&, glm::vec
 
 } // namespace UHE
 
-// ---- RD3d: animator/model symbols referenced from Scene's update loops.
-// No models are loaded headless, so these are inert. ----
 namespace UHE::RD3d
 {
-Animator::Animator(Ref<Model> model) : m_Model(std::move(model)) {}
-void Animator::UpdateAnimation(f32) {}
-void Animator::SetSkin(i32) {}
-void Animator::PlayAnimation(const std::string&) {}
-void Animator::CrossFade(const std::string&, float) {}
-float Animator::GetNormalizedTime() const
+std::vector<LightData> LightSystem::ExtractLights(entt::registry&, const std::unordered_set<entt::entity>*)
 {
-    return 0.0f;
-}
-std::vector<LightData> LightSystem::ExtractLights(entt::registry&) { return {}; }
-// Terrain meshes: kept on the CPU only (no device to upload to).
-bool Model::LoadFromPrimitives(const std::string& name, std::vector<Primitive> primitives,
-                               std::vector<Material> materials)
-{
-    m_LoadedMaterials = std::move(materials);
-    Mesh mesh;
-    mesh.name = name;
-    mesh.primitive = std::move(primitives);
-    m_LoadedMeshes.push_back(std::move(mesh));
-    return !m_LoadedMeshes.back().primitive.empty();
-}
-Model::~Model()
-{
-    // Real dtor destroys GPU buffers via the device; headless tests never
-    // load a model, so releasing the CPU-side vectors is enough.
-    m_LoadedMeshes.clear();
-    m_LoadedMaterials.clear();
-    m_Nodes.clear();
-    m_RootNodes.clear();
-    m_NodeToMesh.clear();
+    return {};
 }
 } // namespace UHE::RD3d
 

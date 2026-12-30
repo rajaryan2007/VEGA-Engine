@@ -3,6 +3,7 @@
 #include <stb_image.h>
 #include "UHE/AssetsManager/VfsSystem.h"
 #include "UHE/Core/Log.h"
+#include "UHE/Core/input.h"
 #include "UHE/Events/ApplicationEvent.h"
 #include "UHE/Events/KeyEvent.h"
 #include "UHE/Events/MouseEvent.h"
@@ -163,6 +164,7 @@ void WindowsWindow::Init(const WindowProps &props) {
       m_Window, [](GLFWwindow *window, double xOffset, double yOffset) {
         WindowData &data = *(WindowData *)glfwGetWindowUserPointer(window);
 
+        Input::AddMouseWheel(static_cast<float>(yOffset));
         MouseScrolledEvent event((float)xOffset, (float)yOffset);
         data.EventCallback(event);
       });
@@ -210,8 +212,12 @@ void WindowsWindow::SetVSync(bool enabled) {
 bool WindowsWindow::IsVSync() const { return m_Data.VSync; }
 
 void WindowsWindow::SetCursorLocked(bool locked) {
-  glfwSetInputMode(m_Window, GLFW_CURSOR,
-                   locked ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
+    m_CursorLocked = locked;
+    glfwSetInputMode(m_Window, GLFW_CURSOR, locked ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
+    // Unaccelerated motion while locked: mouse look should turn by how far the
+    // mouse moved, not by the desktop's pointer curve.
+    if (glfwRawMouseMotionSupported())
+        glfwSetInputMode(m_Window, GLFW_RAW_MOUSE_MOTION, locked ? GLFW_TRUE : GLFW_FALSE);
 }
 
 namespace

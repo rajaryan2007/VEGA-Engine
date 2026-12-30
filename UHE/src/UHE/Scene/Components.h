@@ -84,6 +84,10 @@ struct UHE_API TextComponent
 struct UHE_API TagComponent
 {
     std::string Tag;
+    /// Off hides the entity and everything under it: nothing is drawn or lit,
+    /// its rigid bodies leave the world and its script does not run
+    /// (Scene::SetEntityEnabled, Scene::IsEntityActive).
+    bool Enabled = true;
 
     TagComponent() = default;
     TagComponent(const TagComponent&) = default;
@@ -568,6 +572,14 @@ struct UHE_API RigidBody3DComponent
     bool AllowedDOFs[6] = {true, true, true, true, true, true}; // Translation X,Y,Z Rotation X,Y,Z
     bool IsSensor = false;
 
+    // Dynamic bodies only, like Mass. The offset moves the centre of mass away
+    // from the shape's own (body space, metres). The inertia override replaces
+    // what the shape and Mass give with principal moments about the centre of
+    // mass, along the body's axes (kg·m²).
+    glm::vec3 CenterOfMassOffset{0.0f};
+    bool OverrideInertia = false;
+    glm::vec3 Inertia{1.0f};
+
     // We store the JPH::BodyID as a uint32_t to avoid including Jolt headers everywhere
     uint32_t RuntimeBodyID = 0xFFFFFFFF; // JPH::BodyID::cInvalidBodyID
 
@@ -586,8 +598,9 @@ struct UHE_API RigidBody3DComponent
  * Built when Play starts, from the poses then (Physics::CreateJoints): the
  * anchor and axis are in this entity's space. Hinges and sliders take limits,
  * friction and a motor that scripts drive (SetJointMotor) and read back like
- * an encoder (GetJointPosition, GetJointVelocity). Angles are radians,
- * distances metres, torques N·m, forces N.
+ * an encoder (GetJointPosition, GetJointVelocity). A planar joint has no
+ * single position for an encoder or a motor to act on: it takes neither, nor
+ * limits. Angles are radians, distances metres, torques N·m, forces N.
  */
 struct UHE_API Joint3DComponent
 {
@@ -597,6 +610,7 @@ struct UHE_API Joint3DComponent
         Hinge,     ///< revolute: rotation about Axis
         Slider,    ///< prismatic: translation along Axis
         Ball,      ///< spherical: rotation about Anchor
+        Planar,    ///< translation in the plane through Anchor perpendicular to Axis, no rotation
     };
     enum class MotorMode
     {
@@ -613,7 +627,7 @@ struct UHE_API Joint3DComponent
     bool LimitsEnabled = false;
     float LimitMin = -1.0f; ///< hinge: radians in [-pi, 0]; slider: metres
     float LimitMax = 1.0f;  ///< hinge: radians in [0, pi]; slider: metres
-    float Friction = 0.0f;  ///< hinge: N·m, slider: N, resisting any motion
+    float Friction = 0.0f;  ///< hinge: N·m, slider and planar: N, resisting any motion
 
     MotorMode Motor = MotorMode::Off;
     float MotorTarget = 0.0f;
@@ -633,9 +647,14 @@ struct UHE_API Joint3DComponent
     Joint3DComponent(const Joint3DComponent&) = default;
 };
 
+// A collider's Offset and Rotation place it in its entity's space; Rotation is
+// Euler radians like TransformComponent's and turns the shape about its own centre.
+// It assumes a uniform entity scale: the scale stretches the shape along the
+// shape's own axes, which a Rotation has turned away from the entity's.
 struct UHE_API BoxCollider3DComponent
 {
     glm::vec3 Offset{0.0f, 0.0f, 0.0f};
+    glm::vec3 Rotation{0.0f};
     glm::vec3 HalfExtent{0.5f, 0.5f, 0.5f};
 
     float Friction = 0.2f;
@@ -648,6 +667,7 @@ struct UHE_API BoxCollider3DComponent
 struct UHE_API SphereCollider3DComponent
 {
     glm::vec3 Offset{0.0f, 0.0f, 0.0f};
+    glm::vec3 Rotation{0.0f};
     float Radius = 0.5f;
 
     float Friction = 0.2f;
@@ -660,6 +680,7 @@ struct UHE_API SphereCollider3DComponent
 struct UHE_API CapsuleCollider3DComponent
 {
     glm::vec3 Offset{0.0f, 0.0f, 0.0f};
+    glm::vec3 Rotation{0.0f};
     float Radius = 0.5f;
     float HalfHeight = 1.0f; // Total height is 2 * (Radius + HalfHeight)
 
@@ -668,6 +689,43 @@ struct UHE_API CapsuleCollider3DComponent
 
     CapsuleCollider3DComponent() = default;
     CapsuleCollider3DComponent(const CapsuleCollider3DComponent&) = default;
+};
+
+/// A cylinder along the entity's local Y, 2 * HalfHeight tall; scaled like the capsule.
+struct UHE_API CylinderCollider3DComponent
+{
+    glm::vec3 Offset{0.0f, 0.0f, 0.0f};
+    glm::vec3 Rotation{0.0f};
+    float Radius = 0.5f;
+    float HalfHeight = 0.5f;
+
+    float Friction = 0.2f;
+    float Restitution = 0.0f;
+
+    CylinderCollider3DComponent() = default;
+    CylinderCollider3DComponent(const CylinderCollider3DComponent&) = default;
+};
+
+/**
+ * @brief A collider shaped like a model: the entity's own Model3DComponent, or the one ModelPath names.
+ *
+ * Built in Play from every mesh of the model, placed by its node transforms
+ * and scaled by the entity's scale. Convex wraps the vertices in a hull, which
+ * any body can use; otherwise the triangles themselves collide, which Jolt
+ * allows only for static and kinematic bodies: a dynamic body gets the hull.
+ */
+struct UHE_API MeshCollider3DComponent
+{
+    /// A model to collide as instead of the entity's own, never drawn (an
+    /// imported robot's collision mesh). Play reads its geometry on the CPU.
+    std::string ModelPath;
+    bool Convex = true;
+
+    float Friction = 0.2f;
+    float Restitution = 0.0f;
+
+    MeshCollider3DComponent() = default;
+    MeshCollider3DComponent(const MeshCollider3DComponent&) = default;
 };
 
 // Issue #17: entity hierarchy support. Attached to every entity created

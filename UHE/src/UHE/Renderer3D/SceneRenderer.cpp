@@ -305,7 +305,8 @@ void Resolve(FrameState& state)
     state.Sky.CameraPosition = state.View.Position;
     if (scene == nullptr)
         return;
-    const std::vector<RD3d::LightData> lights = RD3d::LightSystem::ExtractLights(scene->GetRegistry());
+    const std::vector<RD3d::LightData> lights =
+        RD3d::LightSystem::ExtractLights(scene->GetRegistry(), &scene->GetHiddenEntities());
     for (size_t i = 0; i < lights.size(); ++i)
     {
         if (lights[i].Type_Radius_Pad.x == 0.0f)
@@ -361,19 +362,25 @@ SceneRenderer::Output SceneRenderer::AddPasses(FrameGraph& graph, const Desc& de
         state->Settings = desc.SceneData->GetRenderSettings();
     const RenderSettings& settings = state->Settings;
     const bool lit = desc.Lit;
-    const u32 width = desc.Width;
-    const u32 height = desc.Height;
+    // Every pass before the tonemap works at the drawn size; only the tonemap writes the output's.
+    const float scale = lit ? std::clamp(desc.RenderScale, 0.25f, 1.0f) : 1.0f;
+    const u32 width = std::max(1u, static_cast<u32>(std::lround(static_cast<float>(desc.Width) * scale)));
+    const u32 height = std::max(1u, static_cast<u32>(std::lround(static_cast<float>(desc.Height) * scale)));
+    state->Desc.Width = width;
+    state->Desc.Height = height;
 
     // Whether there is a light to cast shadows is known now; where it points
     // and where the camera is are resolved when the passes run.
     if (lit && settings.Shadows.Enabled && desc.SceneData != nullptr)
     {
-        const auto lights = RD3d::LightSystem::ExtractLights(desc.SceneData->GetRegistry());
+        const auto lights =
+            RD3d::LightSystem::ExtractLights(desc.SceneData->GetRegistry(), &desc.SceneData->GetHiddenEntities());
         state->Shadows = FindShadowLight(lights) >= 0;
     }
     if (lit && settings.LocalShadows.Enabled && desc.SceneData != nullptr)
     {
-        state->LocalShadows = HasLocalShadowCaster(RD3d::LightSystem::ExtractLights(desc.SceneData->GetRegistry()));
+        state->LocalShadows = HasLocalShadowCaster(
+            RD3d::LightSystem::ExtractLights(desc.SceneData->GetRegistry(), &desc.SceneData->GetHiddenEntities()));
         state->LocalTileResolution = static_cast<u32>(std::clamp(settings.LocalShadows.TileResolution, 256, 2048));
         const u32 tiles = static_cast<u32>(std::clamp(settings.LocalShadows.MaxTiles, 1, 64));
         state->LocalTilesPerRow = static_cast<u32>(std::ceil(std::sqrt(static_cast<float>(tiles))));
@@ -739,8 +746,8 @@ SceneRenderer::Output SceneRenderer::AddPasses(FrameGraph& graph, const Desc& de
     if (desc.Target.IsValid())
         output.Color = PostProcess::AddTonemapPass(graph, hdr, desc.Target, desc.TargetFormat, tonemap, bloom);
     else
-        output.Color = PostProcess::AddTonemapPass(graph, hdr, desc.ColorName,
-                                                   {width, height, TextureFormat::RGBA8_SRGB}, tonemap, bloom);
+        output.Color = PostProcess::AddTonemapPass(
+            graph, hdr, desc.ColorName, {desc.Width, desc.Height, TextureFormat::RGBA8_SRGB}, tonemap, bloom);
     return output;
 }
 

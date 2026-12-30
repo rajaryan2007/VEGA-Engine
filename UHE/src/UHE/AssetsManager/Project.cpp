@@ -205,6 +205,9 @@ bool Project::Load(const std::filesystem::path& path, ProjectInfo& out, std::str
         settings.Mode = window["Mode"] ? ParseWindowMode(window["Mode"].as<std::string>(std::string()), settings.Mode)
                                        : settings.Mode;
         settings.VSync = window["VSync"] ? window["VSync"].as<bool>(settings.VSync) : settings.VSync;
+        if (window["RenderScale"])
+            settings.RenderScale = std::clamp(window["RenderScale"].as<float>(settings.RenderScale),
+                                              ProjectWindowSettings::kMinRenderScale, 1.0f);
     }
 
     if (info.Name.empty())
@@ -243,6 +246,7 @@ bool Project::Save(const ProjectInfo& info, std::string* error)
     out << YAML::Key << "Height" << YAML::Value << info.Window.Height;
     out << YAML::Key << "Mode" << YAML::Value << WindowModeName(info.Window.Mode);
     out << YAML::Key << "VSync" << YAML::Value << info.Window.VSync;
+    out << YAML::Key << "RenderScale" << YAML::Value << info.Window.RenderScale;
     out << YAML::EndMap;
     out << YAML::EndMap;
     out << YAML::EndMap;

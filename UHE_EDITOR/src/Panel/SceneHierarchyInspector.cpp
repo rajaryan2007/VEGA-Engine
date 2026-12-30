@@ -225,6 +225,17 @@ static void DrawVec3Control(const char* label, glm::vec3& value, f32 resetValue 
     ImGui::PopID();
 }
 
+/// @brief DrawVec3Control for Euler radians, edited in degrees.
+static void DrawRotationControl(const char* label, glm::vec3& radians)
+{
+    // Written back only when edited: a round trip through degrees every frame would nudge the stored value.
+    const glm::vec3 shown = glm::degrees(radians);
+    glm::vec3 edited = shown;
+    DrawVec3Control(label, edited);
+    if (edited != shown)
+        radians = glm::radians(edited);
+}
+
 /**
  * @brief Tree node flags of an inspector section header.
  *
@@ -399,6 +410,12 @@ void SceneHierarchyPanel::DrawComponents(Entity entity)
     const float addWidth = ImGui::CalcTextSize(addLabel, nullptr, true).x + style.FramePadding.x * 2.0f;
     if (entity.HasComponent<TagComponent>())
     {
+        bool enabled = entity.GetComponent<TagComponent>().Enabled;
+        if (ImGui::Checkbox("##Enabled", &enabled))
+            m_Context->SetEntityEnabled(entity, enabled);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+            ImGui::SetTooltip("Enabled: off hides this entity and its children");
+        ImGui::SameLine();
         auto& tag = entity.GetComponent<TagComponent>().Tag;
         char buffer[256];
         memset(buffer, 0, sizeof(buffer));
@@ -464,6 +481,10 @@ void SceneHierarchyPanel::DrawComponents(Entity entity)
             AddComponentMenuItem<SphereCollider3DComponent>(m_SelectionContext, "Sphere Collider 3D");
         if (match("Capsule Collider 3D"))
             AddComponentMenuItem<CapsuleCollider3DComponent>(m_SelectionContext, "Capsule Collider 3D");
+        if (match("Cylinder Collider 3D"))
+            AddComponentMenuItem<CylinderCollider3DComponent>(m_SelectionContext, "Cylinder Collider 3D");
+        if (match("Mesh Collider 3D"))
+            AddComponentMenuItem<MeshCollider3DComponent>(m_SelectionContext, "Mesh Collider 3D");
         if (match("Animator 3D"))
             AddComponentMenuItem<AnimatorComponent>(m_SelectionContext, "Animator 3D");
         if (match("Audio Source"))
@@ -554,9 +575,7 @@ void SceneHierarchyPanel::DrawComponents(Entity entity)
                                               [](auto& components)
                                               {
                                                   DrawVec3Control("Translation", components.Translation);
-                                                  glm::vec3 rotation = glm::degrees(components.Rotation);
-                                                  DrawVec3Control("Rotation", rotation);
-                                                  components.Rotation = glm::radians(rotation);
+                                                  DrawRotationControl("Rotation", components.Rotation);
                                                   DrawVec3Control("Scale", components.Scale, 1.0f);
                                               });
 
@@ -632,6 +651,14 @@ void SceneHierarchyPanel::DrawComponents(Entity entity)
             ImGui::DragFloat("##Angular Damping", &components.AngularDamping, 0.01f, 0.0f, 1.0f);
             PropertyLabel("Is Sensor");
             ImGui::Checkbox("##Is Sensor", &components.IsSensor);
+            DrawVec3Control("Center of Mass", components.CenterOfMassOffset);
+            PropertyLabel("Override Inertia", "Use the moments below instead of the inertia the shape and mass give.");
+            ImGui::Checkbox("##Override Inertia", &components.OverrideInertia);
+            if (components.OverrideInertia)
+            {
+                PropertyLabel("Inertia", "Principal moments about the centre of mass along the body axes, kg m^2.");
+                ImGui::DragFloat3("##Inertia", glm::value_ptr(components.Inertia), 0.01f, 0.001f, 10000.0f);
+            }
 
             // Allowed degrees of freedom: one row per kind, one checkbox per axis.
             PropertyLabel("Translation DOF", "Allowed degrees of freedom: translation along X, Y and Z.");
@@ -656,8 +683,9 @@ void SceneHierarchyPanel::DrawComponents(Entity entity)
         "Joint 3D", entity,
         [this](Joint3DComponent& joint)
         {
-            static constexpr const char* kTypes[] = {"Fixed", "Hinge", "Slider", "Ball"};
-            PropertyLabel("Type", "Fixed welds; Hinge rotates about the axis; Slider moves along it; Ball pivots.");
+            static constexpr const char* kTypes[] = {"Fixed", "Hinge", "Slider", "Ball", "Planar"};
+            PropertyLabel("Type", "Fixed welds; Hinge rotates about the axis; Slider moves along it; Ball pivots; "
+                                  "Planar moves in the plane across the axis without turning.");
             int type = static_cast<int>(joint.Type);
             if (ImGui::Combo("##JointType", &type, kTypes, IM_ARRAYSIZE(kTypes)))
                 joint.Type = static_cast<Joint3DComponent::JointType>(type);
@@ -689,6 +717,13 @@ void SceneHierarchyPanel::DrawComponents(Entity entity)
             }
 
             DrawVec3Control("Anchor", joint.Anchor);
+            if (joint.Type == Joint3DComponent::JointType::Planar)
+            {
+                DrawVec3Control("Axis", joint.Axis);
+                PropertyLabel("Friction (N)");
+                ImGui::DragFloat("##JointFriction", &joint.Friction, 0.01f, 0.0f, 10000.0f);
+                PropertyNote("No motor or encoder: there is no single position to drive.");
+            }
             if (joint.Type == Joint3DComponent::JointType::Hinge || joint.Type == Joint3DComponent::JointType::Slider)
             {
                 DrawVec3Control("Axis", joint.Axis);
@@ -748,6 +783,7 @@ void SceneHierarchyPanel::DrawComponents(Entity entity)
         [](auto& components)
         {
             DrawVec3Control("Offset", components.Offset);
+            DrawRotationControl("Rotation", components.Rotation);
             DrawVec3Control("Half Extent", components.HalfExtent);
             PropertyLabel("Friction");
             ImGui::DragFloat("##Friction", &components.Friction, 0.01f, 0.0f, 1.0f);
@@ -760,6 +796,7 @@ void SceneHierarchyPanel::DrawComponents(Entity entity)
         [](auto& components)
         {
             DrawVec3Control("Offset", components.Offset);
+            DrawRotationControl("Rotation", components.Rotation);
             PropertyLabel("Radius");
             ImGui::DragFloat("##Radius", &components.Radius, 0.01f, 0.0f, 100.0f);
             PropertyLabel("Friction");
@@ -773,10 +810,43 @@ void SceneHierarchyPanel::DrawComponents(Entity entity)
         [](auto& components)
         {
             DrawVec3Control("Offset", components.Offset);
+            DrawRotationControl("Rotation", components.Rotation);
             PropertyLabel("Radius");
             ImGui::DragFloat("##Radius", &components.Radius, 0.01f, 0.0f, 100.0f);
             PropertyLabel("Half Height");
             ImGui::DragFloat("##Half Height", &components.HalfHeight, 0.01f, 0.0f, 100.0f);
+            PropertyLabel("Friction");
+            ImGui::DragFloat("##Friction", &components.Friction, 0.01f, 0.0f, 1.0f);
+            PropertyLabel("Restitution");
+            ImGui::DragFloat("##Restitution", &components.Restitution, 0.01f, 0.0f, 1.0f);
+        });
+
+    ::UHE::DrawComponents<CylinderCollider3DComponent>(
+        "Cylinder Collider 3D", entity,
+        [](auto& components)
+        {
+            DrawVec3Control("Offset", components.Offset);
+            DrawRotationControl("Rotation", components.Rotation);
+            PropertyLabel("Radius");
+            ImGui::DragFloat("##Radius", &components.Radius, 0.01f, 0.001f, 100.0f);
+            PropertyLabel("Half Height");
+            ImGui::DragFloat("##Half Height", &components.HalfHeight, 0.01f, 0.001f, 100.0f);
+            PropertyLabel("Friction");
+            ImGui::DragFloat("##Friction", &components.Friction, 0.01f, 0.0f, 1.0f);
+            PropertyLabel("Restitution");
+            ImGui::DragFloat("##Restitution", &components.Restitution, 0.01f, 0.0f, 1.0f);
+        });
+
+    ::UHE::DrawComponents<MeshCollider3DComponent>(
+        "Mesh Collider 3D", entity,
+        [](auto& components)
+        {
+            PropertyLabel("Model", "A model to collide as, never drawn, e.g. Models/robot/link_collision.gltf. "
+                                   "Empty: the entity's own 3D Model.");
+            ImGui::InputText("##ColliderModel", &components.ModelPath);
+            PropertyLabel("Convex", "A hull around the model's vertices. Off: its triangles, for static and kinematic "
+                                    "bodies only; a dynamic body still gets the hull.");
+            ImGui::Checkbox("##Convex", &components.Convex);
             PropertyLabel("Friction");
             ImGui::DragFloat("##Friction", &components.Friction, 0.01f, 0.0f, 1.0f);
             PropertyLabel("Restitution");

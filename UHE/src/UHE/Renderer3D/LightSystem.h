@@ -1,8 +1,9 @@
 #pragma once
-#include "UHE/Core/Core.h"
 #include <glm/glm.hpp>
-#include "entt.hpp"
+#include <unordered_set>
 #include <vector>
+#include "UHE/Core/Core.h"
+#include "entt.hpp"
 
 namespace UHE::RD3d
 {
@@ -31,7 +32,9 @@ struct LightData {
 class UHE_API LightSystem
 {
 public:
-    static std::vector<LightData> ExtractLights(entt::registry& registry);
+    /// @param hidden entities that are not drawn (Scene::GetHiddenEntities); their lights are left out
+    static std::vector<LightData> ExtractLights(entt::registry& registry,
+                                                const std::unordered_set<entt::entity>* hidden = nullptr);
 };
 
 } // namespace UHE::RD3d

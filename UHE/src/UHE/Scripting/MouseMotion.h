@@ -31,7 +31,7 @@ struct MouseMotion
     Sample Frame;
     Sample Tick;
 
-  private:
+private:
     Sample Pending;
     bool Locked = false;
 };

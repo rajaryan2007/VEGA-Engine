@@ -38,10 +38,11 @@ bool Input::IsMouseButtonPressed(int button) {
     auto state = glfwGetMouseButton(NativeWindow(), button);
     return state == GLFW_PRESS;
 }
-std::pair<float, float> Input::GetMousePosition() {
-  double xpos, ypos;
-  glfwGetCursorPos(NativeWindow(), &xpos, &ypos);
-  return {(float)xpos, (float)ypos};
+std::pair<float, float> Input::GetMousePosition()
+{
+    double xpos, ypos;
+    glfwGetCursorPos(NativeWindow(), &xpos, &ypos);
+    return {(float)xpos, (float)ypos};
 }
 float Input::GetMouseX() {
   auto [x, y] = GetMousePosition();
